@@ -10,7 +10,7 @@
 
 基于 [musicdl](https://github.com/CharlesPikachu/musicdl)，支持本机浏览器与 macOS / Windows 桌面应用。独立播放队列、同步歌词、收藏、本地音乐和批量 MP3 / 原始 FLAC 下载都在一个界面里。
 
-![多来源版本分组与搜索筛选（本地生成的测试音频）](docs/product-search-desktop.png)
+![深色模式沉浸播放与同步歌词舞台](docs/product-player-desktop.png)
 
 截图展示当前源码，安装包功能以对应 Release 说明为准。
 
@@ -57,6 +57,6 @@ make app  # macOS 构建，需要 Apple 命令行工具
 
 Windows 构建、转换工具、任务恢复、存储规则和打包验收见[完整使用与开发说明](docs/usage.md)。
 
-[手机搜索界面](docs/product-search-mobile.png) · [设置界面](docs/product-settings-desktop.png) · [发布指南](docs/releasing.md) · [产品计划](TODO.md) · [变更记录](CHANGELOG.md)
+[桌面搜索界面](docs/product-search-desktop.png) · [手机搜索界面](docs/product-search-mobile.png) · [设置界面](docs/product-settings-desktop.png) · [发布指南](docs/releasing.md) · [产品计划](TODO.md) · [变更记录](CHANGELOG.md)
 
 请尊重版权和平台条款。项目基于 [CharlesPikachu/musicdl](https://github.com/CharlesPikachu/musicdl) 构建，不提供账号或 Cookie 配置界面。

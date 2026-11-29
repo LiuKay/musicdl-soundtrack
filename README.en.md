@@ -10,7 +10,7 @@ Find music, compare sources and quality, listen, and save it locally.
 
 Built on [musicdl](https://github.com/CharlesPikachu/musicdl), Soundtrack runs in a local browser or as a macOS / Windows desktop app, with an independent queue, synced lyrics, favorites, a local library and batch MP3 / original FLAC downloads.
 
-![Grouped source versions and search filters (generated local test audio)](docs/product-search-desktop.png)
+![Dark mode immersive player and synced lyrics stage](docs/product-player-desktop.png)
 
 Screenshots show the current source. Check each Release for packaged features.
 
@@ -57,6 +57,6 @@ make app  # macOS, requires Apple command-line tools
 
 See the [full usage and development guide](docs/usage.en.md) for Windows builds, audio tools, task recovery, storage rules and packaged validation.
 
-[Mobile search](docs/product-search-mobile.png) · [Settings](docs/product-settings-desktop.png) · [Release guide](docs/releasing.md) · [Product backlog](TODO.md) · [Changelog](CHANGELOG.md)
+[Desktop search](docs/product-search-desktop.png) · [Mobile search](docs/product-search-mobile.png) · [Settings](docs/product-settings-desktop.png) · [Release guide](docs/releasing.md) · [Product backlog](TODO.md) · [Changelog](CHANGELOG.md)
 
 Respect copyright and provider terms. Built on [CharlesPikachu/musicdl](https://github.com/CharlesPikachu/musicdl); no account or Cookie configuration UI is provided.

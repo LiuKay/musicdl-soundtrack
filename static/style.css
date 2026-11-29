@@ -1675,10 +1675,11 @@ kbd {
   .stage-cover { width: 168px; height: 168px; }
 
   /* Track list mobile optimization */
+  .sourcebar { flex-basis: 100%; }
   .results-head { display: none; }
   .row { grid-template-columns: 34px minmax(0, 1fr) 104px; padding: 4px 2px; gap: 4px; }
   .r-cover { display: none; }
-  .variant-row::after { left: 17px; }
+  .variant-row::after { left: 44px; }
   .r-title:has(.version-toggle) { display: block; }
   .version-toggle { margin-top: 5px; }
 
