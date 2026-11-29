@@ -10,7 +10,7 @@
 
 基于 [musicdl](https://github.com/CharlesPikachu/musicdl)，支持本机浏览器与 macOS / Windows 桌面应用。独立播放队列、同步歌词、收藏、本地音乐和批量 MP3 / 原始 FLAC 下载都在一个界面里。
 
-![深色模式沉浸播放与同步歌词舞台](docs/product-player-desktop.png)
+![soundtrack.png](docs/soundtrack.png)
 
 截图展示当前源码，安装包功能以对应 Release 说明为准。
 
