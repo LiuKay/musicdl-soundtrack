@@ -361,11 +361,12 @@ function updateFavoriteCurrent() {
 }
 
 function favoriteResult(result) {
-  renderFavorites(result);
+  if (document.body.dataset.view === 'favorites') renderFavorites();
+  else syncNavCounts();
   updateFavoriteCurrent();
   if (result.error) toast(result.error);
   else if (result.removed) toast('已取消收藏，音乐文件和播放队列仍保留');
-  else toast(`新增 ${result.added || 0} 首收藏${result.skipped ? `；${result.skipped} 首缺少可靠身份或超出 200 首上限` : '，重复项已跳过'}`);
+  else toast(`新增 ${result.added || 0} 首收藏${result.skipped ? `；${result.skipped} 首缺少可靠身份` : '，重复项已跳过'}`);
 }
 
 function filteredFavorites(items) {
@@ -384,17 +385,92 @@ function playFavorites(items, index = 0) {
   play(tokens[index], tokens);
 }
 
-function renderFavorites(state = FavoritesState.read()) {
+let playlistId = '';
+function openPlaylistDialog(action, candidates = []) {
+  const { lists, error } = PlaylistState.read();
+  if (error) { toast(error); return; }
+  const current = lists.find(list => list.id === playlistId);
+  const adding = action === 'add', deleting = action === 'delete';
+  if (!adding && action !== 'create' && !current) return;
+  const dialog = $('#playlistDialog'), target = $('#playlistTarget'), name = $('#playlistName');
+  const titles = { create: '新建歌单', add: '加入歌单', rename: '重命名歌单', delete: '删除歌单' };
+  $('#playlistDialogTitle').textContent = titles[action];
+  $('#playlistConfirm').textContent = deleting ? '确认删除' : adding ? '加入' : '保存';
+  $('#playlistMessage').textContent = deleting
+    ? `删除「${current.name}」及其中 ${current.items.length} 条记录？其他歌单、收藏、文件和播放队列均保留。`
+    : adding ? `已选 ${candidates.length} 首，自动跳过歌单中的重复曲目。` : '歌单仅保存在当前设备。';
+  $('#playlistError').hidden = true;
+  $('#playlistTargetLabel').hidden = !adding;
+  target.replaceChildren(...lists.map(list => new Option(list.name, list.id)), new Option('＋ 新建歌单', ''));
+  name.value = action === 'rename' ? current.name : '';
+  target.onchange = () => {
+    name.disabled = $('#playlistNameLabel').hidden = deleting || (adding && !!target.value);
+    $('#playlistError').hidden = true;
+  };
+  target.onchange();
+  $('#playlistCancel').onclick = () => dialog.close();
+  $('#playlistForm').onsubmit = event => {
+    event.preventDefault();
+    const operation = adding && !target.value ? 'create' : action;
+    const id = operation === 'create' ? '' : adding ? target.value : current.id;
+    const result = PlaylistState.change(operation, id, name.value, candidates);
+    if (result.error) {
+      $('#playlistError').textContent = result.error;
+      $('#playlistError').hidden = false;
+      return;
+    }
+    dialog.close();
+    if (!adding) selectPlaylist(deleting ? '' : result.id);
+    else {
+      if (document.body.dataset.view === 'favorites') renderFavorites();
+      toast(`已加入 ${result.added} 首，跳过 ${candidates.length - result.added} 首`);
+    }
+  };
+  dialog.showModal();
+  (deleting ? $('#playlistCancel') : adding && lists.length ? target : name).focus();
+}
+
+function selectPlaylist(id) {
+  playlistId = id;
+  $('#favoritesSearch').value = $('#searchInput').value = '';
+  $('.results-wrap').scrollTop = 0;
+  renderFavorites();
+}
+
+function currentCollection(favorites) {
+  const { lists, error } = PlaylistState.read();
+  const current = lists.find(list => list.id === playlistId);
+  const combined = playlistId === '*' && lists.length > 0;
+  if (!current && !combined) playlistId = '';
+  const picker = $('#playlistPicker');
+  picker.replaceChildren(new Option('我的收藏', ''));
+  if (lists.length) picker.add(new Option('全部歌单 · 去重', '*'));
+  for (const list of lists) picker.add(new Option(`${list.name} (${list.items.length})`, list.id));
+  picker.value = playlistId;
+  $('#playlistRename').hidden = $('#playlistDelete').hidden = !current;
+  $('#playlistCreate').disabled = !!error;
+  if (document.body.dataset.view === 'favorites') {
+    $('#searchInput').placeholder = playlistId ? '在歌单中筛选歌名、歌手或专辑…' : '在我的收藏中筛选歌名、歌手或专辑…';
+  }
+  $('#favoritesTitle').textContent = current?.name || (combined ? '全部歌单' : '我的收藏');
+  if (combined) return { items: PlaylistState.combined(lists), error };
+  return current || { ...favorites, error: favorites.error || error };
+}
+
+function renderFavorites() {
+  const state = currentCollection(FavoritesState.read());
+  const selectedId = playlistId;
   const list = $('#favoritesList'), items = filteredFavorites(state.items);
   // Preserve a focused row action when another tab updates the collection.
   const focused = document.activeElement?.closest('#favoritesList button');
   const focusedKey = focused?.dataset.favoriteKey, action = focused?.dataset.action;
   list.replaceChildren();
   $('#favoritesError').hidden = !state.error;
-  $('#favoritesError').textContent = state.error;
-  $('#favoritesCount').textContent = `${items.length} / ${state.items.length} 首 · 最近收藏在前`;
+  $('#favoritesError').textContent = state.error || '';
+  $('#favoritesCount').textContent = `${items.length} / ${state.items.length} 首 · ${selectedId ? '按加入顺序' : '最近收藏在前'}`;
   $('#playFavorites').disabled = !items.length;
   $('#playFavorites').onclick = () => playFavorites(items);
+  const fragment = document.createDocumentFragment();
   items.forEach((item, index) => {
     const row = document.createElement('li');
     const itemKey = FavoritesState.key(item);
@@ -429,22 +505,38 @@ function renderFavorites(state = FavoritesState.read()) {
       if (item.local) openLibrary();
       else { onlineSearchDraft = `${item.song_name} ${item.singers}`.trim(); $('#searchInput').value = onlineSearchDraft; runSearch([item.source_id]); }
     });
-    addAction('remove', '取消收藏', '取消收藏', () => favoriteResult(FavoritesState.remove(item)));
-    row.append(actions); list.append(row);
+    addAction('add', '加入歌单', '加入歌单', () => openPlaylistDialog('add', [item]));
+    if (!selectedId) {
+      addAction('remove', '取消收藏', '取消收藏', () => favoriteResult(FavoritesState.remove(item)));
+    } else if (selectedId !== '*') {
+      addAction('remove', '移出', '从歌单移出', () => {
+        const result = PlaylistState.change('remove', selectedId, '', [item]);
+        if (result.error) toast(result.error);
+        else renderFavorites();
+      });
+    }
+    row.append(actions); fragment.append(row);
   });
+  list.append(fragment);
   if (typeof syncNavCounts === 'function') syncNavCounts();
   if (!items.length) {
     const empty = document.createElement('li'); empty.className = 'dl-empty';
-    empty.textContent = state.error ? '收藏暂不可用，原记录仍保留' : state.items.length ? '没有匹配的收藏，试试其他关键词' : '还没有收藏。在搜索结果勾选歌曲后点击「收藏所选」。';
+    empty.textContent = state.error ? '暂不可用，原记录仍保留' : state.items.length ? '没有匹配的歌曲，试试其他关键词'
+      : selectedId ? '在搜索结果或收藏中选择「加入歌单」来添加歌曲。' : '还没有收藏。在搜索结果勾选歌曲后点击「收藏所选」。';
     list.append(empty);
   }
   if (focusedKey) {
     const buttons = [...list.querySelectorAll('button')];
     (buttons.find(button => button.dataset.favoriteKey === focusedKey && button.dataset.action === action)
-      || buttons[0] || $('#favoritesSearch')).focus();
+      || buttons[0] || $('#playlistPicker')).focus();
   }
 }
 
+$('#playlistPicker').onchange = event => selectPlaylist(event.target.value);
+$('#playlistCreate').onclick = () => openPlaylistDialog('create');
+$('#playlistRename').onclick = () => openPlaylistDialog('rename');
+$('#playlistDelete').onclick = () => openPlaylistDialog('delete');
+$('#playlistSelected').onclick = () => openPlaylistDialog('add', queue.filter(token => selectedTokens.has(token)).map(token => tracks.get(token)));
 $('#favoritesButton').onclick = () => { setView('favorites'); renderFavorites(); updateFavoriteCurrent(); $('#searchInput').focus(); };
 $('#favoritesSearch').addEventListener('input', () => renderFavorites());
 $('#favoriteSelected').onclick = () => favoriteResult(FavoritesState.add(queue.filter(token => selectedTokens.has(token)).map(token => tracks.get(token))));
@@ -456,7 +548,11 @@ $('#favoriteCurrent').onclick = () => {
     ? FavoritesState.remove(track) : FavoritesState.add([track]));
 };
 window.addEventListener('storage', event => {
-  if (event.key === null || event.key === FavoritesState.storageKey) { renderFavorites(); updateFavoriteCurrent(); }
+  if (event.key === null || event.key === FavoritesState.storageKey || event.key === PlaylistState.storageKey) {
+    if (document.body.dataset.view === 'favorites') renderFavorites();
+    else syncNavCounts();
+    updateFavoriteCurrent();
+  }
 });
 
 function showSearchMessage(title, message) {
@@ -684,6 +780,7 @@ function updateSelection() {
   $('#selectAll').disabled = visibleSearchTokens.length === 0;
   $('#downloadSelected').disabled = !count || batchDownloading;
   $('#favoriteSelected').disabled = !count;
+  $('#playlistSelected').disabled = !count;
   $('#clearSelection').hidden = !count;
   $('#downloadSelected').textContent = batchDownloading ? '正在添加…' : '下载所选';
 }
@@ -2384,6 +2481,10 @@ $('#trackMenu').onclick = async event => {
   if (action === 'next') enqueueNext(token);
   if (action === 'download') await requestDownload(token);
   if (action === 'favorite') toggleTrackFavorite(track);
+  if (action === 'playlist') {
+    if (menuOpener?.isConnected) menuOpener.focus();
+    openPlaylistDialog('add', [track]);
+  }
   if (action === 'copy') {
     try { await navigator.clipboard.writeText(`${track.song_name} - ${track.singers}`); toast('已复制歌名与歌手'); }
     catch { toast('复制失败，请选择歌名后复制'); }

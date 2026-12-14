@@ -47,14 +47,79 @@ test('invalid and overlong identities are skipped without truncating into a diff
   assert.equal(result.added, 0);
   assert.equal(result.skipped, 5);
 });
-test('200 favorites cap refuses additions without evicting an existing favorite', () => {
-  const favorites = state();
-  const result = favorites.add(Array.from({ length: 202 }, (_, i) => ({ ...track, identity: String(i) })));
-  assert.equal(result.items.length, 200);
-  assert.equal(result.skipped, 2);
-  assert.equal(favorites.add([track]).skipped, 1);
-  assert.ok(favorites.read().items.some(item => item.identity === '0'));
+function playlists(store = storage()) {
+  return vm.runInNewContext(source + '\nPlaylistState', { localStorage: store, crypto: require('node:crypto') });
+}
+test('existing v1 favorites grow past 200 without eviction or migration', () => {
+  const store = storage(JSON.stringify({ version: 1, items: [track] }));
+  const result = state(store).add(Array.from({ length: 250 }, (_, i) => ({ ...track, identity: String(i) })));
+  assert.equal(result.added, 250);
+  assert.equal(state(store).read().items[250].identity, track.identity);
 });
+
+test('named playlists share metadata, preserve batch order and keep distinct versions', () => {
+  const store = storage(), lists = playlists(store);
+  const batch = Array.from({ length: 400 }, (_, i) => ({ ...track, identity: String(i), token: 'SECRET' }));
+  const local = { ...track, local: true, relative: 'Album/song.wav', restore_key: 'version', path: 'SECRET' };
+  const first = lists.change('create', '', '  Road  ', [...batch, batch[0], local, {}]);
+  assert.equal(first.added, 401);
+  assert.equal(first.skipped, 1);
+  const second = lists.change('create', '', 'Home', [batch[3], local, track]);
+  assert.equal(lists.change('add', second.id, '', [track]).added, 0);
+  assert.doesNotMatch(store.getItem(), /SECRET/);
+  assert.equal(JSON.parse(store.getItem()).tracks.length, 402);
+  const saved = playlists(store).read().lists;
+  assert.equal(saved[0].name, 'Road');
+  assert.equal(saved[0].items[399].identity, '399');
+  assert.equal(saved[1].items[1].relative, local.relative);
+  assert.equal(lists.combined(saved).length, 402);
+  assert.equal(lists.combined(saved)[401].identity, track.identity);
+});
+
+test('renaming, removing and deleting affect only the selected list, even across tabs', () => {
+  const store = storage(), first = playlists(store), second = playlists(store);
+  const a = first.change('create', '', 'A', [track]).id;
+  const b = second.change('create', '', 'B', [track]).id;
+  for (const name of ['', ' ', 'A', '我的收藏', '全部歌单', 'x'.repeat(101)]) {
+    assert.ok(first.change('rename', b, name).error);
+    assert.ok(first.change('create', '', name).error);
+  }
+  first.change('rename', a, 'New');
+  second.change('remove', b, '', [track]);
+  assert.equal(first.read().lists[0].items.length, 1);
+  assert.equal(first.read().lists[1].items.length, 0);
+  second.change('delete', a);
+  assert.equal(JSON.parse(store.getItem()).tracks.length, 0);
+  assert.ok(first.change('add', a, '', [track]).error);
+  assert.equal(first.read().lists[0].name, 'B');
+});
+
+test('broken playlist references, quota errors and unsupported versions never overwrite data', () => {
+  const list = { id: 'id', name: 'A', items: [0] };
+  const valid = { version: 1, lists: [list], tracks: [track] };
+  for (const data of [null, { ...valid, version: 2 }, { ...valid, lists: [list, list] },
+    { ...valid, tracks: [null] }, { ...valid, lists: [] }, { ...valid, lists: [{ ...list, items: [0, 0] }] },
+    { ...valid, lists: [{ ...list, items: [1] }] }]) {
+    const raw = JSON.stringify(data), store = storage(raw);
+    assert.ok(playlists(store).change('create', '', 'New').error);
+    assert.equal(store.getItem(), raw);
+  }
+  const store = storage(JSON.stringify(valid));
+  store.setItem = () => { throw Error('quota'); };
+  assert.ok(playlists(store).change('delete', 'id').error);
+  assert.equal(store.getItem(), JSON.stringify(valid));
+});
+
+test('playlist actions never rewrite the original favorites key', () => {
+  const values = new Map();
+  const store = { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) };
+  state(store).add([track]);
+  const saved = values.get(state(store).storageKey);
+  const lists = playlists(store);
+  lists.change('delete', lists.change('create', '', 'A', [track]).id);
+  assert.equal(values.get(state(store).storageKey), saved);
+});
+
 test('corrupt, unknown version and malformed records are preserved without writes', () => {
   for (const raw of ['{', 'null', '{"version":2,"items":[]}', '{"version":1,"items":[null]}']) {
     const store = storage(raw), favorites = state(store);

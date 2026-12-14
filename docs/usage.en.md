@@ -115,7 +115,9 @@ You can keep listening to the current queue while searching for other music.
 
 Select search results and choose "收藏所选", or click ☆ in the player to save the current track, including local music. ★ indicates a saved favorite. "我的收藏" supports title/artist/album filtering, playing the filtered list, searching again, and removal. Removing a favorite does not delete files or change the active queue.
 
-Up to 200 favorites are stored in the current browser origin or desktop browser profile, without cross-device sync. Clearing browser data removes them; simultaneous edits in multiple tabs use the last write. Deduplication uses provider plus track/quality identity, or relative path plus file version for local music. Tracks without reliable identity cannot be saved. Only necessary metadata is retained, never temporary URLs, tokens, or credentials. Storage failures are reported without overwriting saved data; corrupt records are preserved.
+Create a named playlist in Favorites, then use the picker to switch lists. Rename or delete the selected playlist using the adjacent buttons. Choose “加入歌单” from the batch toolbar, a track menu or a favorites row. New tracks are appended in list order, skipping existing entries. Removing tracks or deleting a playlist leaves other playlists, favorites, files and the active queue intact. “全部歌单 · 去重” plays each version once in playlist order.
+
+Available browser storage determines the capacity of favorites and playlists. Queue restoration still covers the first 200 tracks. Favorites keep their original storage key. Older versions cannot read collections over 200 tracks or named playlists. Favorites and playlists are stored in the current browser origin or desktop browser profile, without cross-device sync. Clearing browser data removes them; simultaneous edits in multiple tabs use the last write. Deduplication uses provider plus track/quality identity, or relative path plus file version for local music. Tracks without reliable identity cannot be saved. Only necessary metadata is retained, never temporary URLs, tokens, or credentials. Storage failures are reported without overwriting saved data; corrupt records are preserved.
 
 Favorites do not download audio or guarantee offline playback. After restart, playback resolves the exact recording from the same provider; use "重新查找" if unavailable. Local files are validated before each play; moved/replaced files or changed download folders require selecting and saving the file again from local music. Playlist-link import is not available yet.
 
@@ -142,7 +144,7 @@ static/index.html  UI markup
 static/style.css   Visual styling (Apple Music-inspired light workspace)
 static/app.js      Frontend logic: streaming search / queue / Web Audio / lyrics / batch downloads
 static/session.js  History and queue validation / persistence / exact-identity resolution
-static/favorites.js Favorites metadata validation / deduplication and limits / local persistence
+static/favorites.js Favorites and playlists / metadata validation / deduplication / local persistence
 docs/             Pages showcase and screenshots; no hosted search or download service
 ```
 
