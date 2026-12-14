@@ -154,6 +154,7 @@ try {
       <span id="selectionCount" class="batch-count">0 首歌曲</span>
       <button type="button" id="downloadSelected" class="batch-primary" disabled>下载所选</button>
       <button type="button" id="favoriteSelected" class="neutral-btn" disabled>收藏所选</button>
+      <button type="button" id="playlistSelected" class="neutral-btn" disabled>加入歌单</button>
       <button type="button" id="clearSelection" class="batch-clear" hidden>取消</button>
     </div>
 
@@ -240,7 +241,15 @@ try {
     </div>
 
     <div class="library-bar">
-      <p class="library-directory">仅保存在当前浏览器或桌面应用中，最多 200 首；收藏不会自动下载，可使用顶部搜索框筛选收藏曲目。</p>
+      <div class="library-toolbar playlist-tools">
+        <label class="inline-control">歌单
+          <select id="playlistPicker" aria-label="切换歌单"></select>
+        </label>
+        <button type="button" id="playlistCreate" class="neutral-btn">＋ 新建歌单</button>
+        <button type="button" id="playlistRename" class="neutral-btn" hidden>重命名</button>
+        <button type="button" id="playlistDelete" class="neutral-btn" hidden>删除歌单</button>
+      </div>
+      <p class="library-directory">仅保存在当前浏览器或桌面应用中，不会自动下载。</p>
       <label class="visually-hidden" for="favoritesSearch">查找收藏</label>
       <input id="favoritesSearch" class="visually-hidden" type="search" tabindex="-1" autocomplete="off">
     </div>
@@ -592,6 +601,24 @@ try {
   <p class="setting-note">在列表空白处使用歌曲快捷键。输入文字、操作按钮和调节滑块时保留原有键盘行为。</p>
 </dialog>
 
+<dialog id="playlistDialog" class="format-dialog" aria-labelledby="playlistDialogTitle">
+  <form id="playlistForm">
+    <div class="format-heading"><h2 id="playlistDialogTitle"></h2></div>
+    <p class="format-track" id="playlistMessage"></p>
+    <label class="playlist-field" id="playlistTargetLabel">目标歌单
+      <select id="playlistTarget"></select>
+    </label>
+    <label class="playlist-field" id="playlistNameLabel">歌单名称
+      <input id="playlistName" maxlength="100" autocomplete="off" required>
+    </label>
+    <p id="playlistError" class="library-error" role="alert" hidden></p>
+    <div class="format-actions">
+      <button type="button" id="playlistCancel">取消</button>
+      <button type="submit" class="format-confirm" id="playlistConfirm">确定</button>
+    </div>
+  </form>
+</dialog>
+
 <audio id="audio" crossorigin="anonymous"></audio>
 
 <div id="trackMenu" class="track-menu" role="menu" aria-label="歌曲操作" hidden>
@@ -600,6 +627,7 @@ try {
   <button type="button" role="menuitem" data-track-action="next">下一首播放</button>
   <button type="button" role="menuitem" data-track-action="download">下载</button>
   <button type="button" role="menuitem" data-track-action="favorite">收藏 / 取消收藏</button>
+  <button type="button" role="menuitem" data-track-action="playlist">加入歌单</button>
   <button type="button" role="menuitem" data-track-action="copy">复制歌名与歌手</button>
   <button type="button" role="menuitem" data-track-action="research" aria-expanded="false">在其他来源搜索 ›</button>
   <div id="trackMenuSources" role="group" aria-label="选择音乐来源" hidden></div>

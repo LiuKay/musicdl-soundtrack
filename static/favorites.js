@@ -3,7 +3,6 @@
 // Only durable identity and display metadata belong in a favorite.
 const FavoritesState = (() => {
   const storageKey = 'soundtrack-favorites-v1';
-  const limit = 200;
   const validText = value => typeof value === 'string' && value.length > 0 && value.length <= 500;
   function key(item) {
     if (!item || typeof item !== 'object') return '';
@@ -24,7 +23,7 @@ const FavoritesState = (() => {
       const raw = localStorage.getItem(storageKey);
       if (raw === null) return { items: [], error: '' };
       const value = JSON.parse(raw);
-      if (value?.version !== 1 || !Array.isArray(value.items) || value.items.length > limit) throw Error();
+      if (value?.version !== 1 || !Array.isArray(value.items)) throw Error();
       const items = value.items.map(metadata);
       if (items.some(item => !item) || new Set(items.map(key)).size !== items.length) throw Error();
       return { items, error: '' };
@@ -49,7 +48,6 @@ const FavoritesState = (() => {
       const item = metadata(candidate);
       if (!item) { skipped++; continue; }
       if (keys.has(key(item))) continue;
-      if (items.length >= limit) { skipped++; continue; }
       items.unshift(item); keys.add(key(item)); added++;
     }
     return added ? save(items, previous, { added, skipped }) : { ...previous, added, skipped };
@@ -61,5 +59,108 @@ const FavoritesState = (() => {
     return items.length === previous.items.length ? { ...previous, removed: 0 }
       : save(items, previous, { removed: 1 });
   }
-  return { storageKey, limit, key, read, add, remove };
+  return { storageKey, metadata, key, read, add, remove };
+})();
+
+// Keep the original favorites key independent. Named playlists share one track
+// table so a recording can belong to many lists without duplicating metadata.
+const PlaylistState = (() => {
+  const storageKey = 'soundtrack-playlists-v1';
+  const { key, metadata } = FavoritesState;
+  const validName = name => typeof name === 'string' && name.trim() === name
+    && name.length > 0 && name.length <= 100 && !['我的收藏', '全部歌单'].includes(name);
+  function read() {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw === null) return { lists: [], error: '' };
+      const data = JSON.parse(raw);
+      if (data.version !== 1 || !Array.isArray(data.lists) || !Array.isArray(data.tracks)) throw Error();
+      const tracks = data.tracks.map(metadata);
+      if (tracks.some(item => !item) || new Set(tracks.map(key)).size !== tracks.length) throw Error();
+      const ids = new Set(), names = new Set(), used = new Set();
+      const lists = data.lists.map(({ id, name, items }) => {
+        if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(id) || ids.has(id)
+          || !validName(name) || names.has(name) || !Array.isArray(items)
+          || new Set(items).size !== items.length) throw Error();
+        ids.add(id); names.add(name);
+        return { id, name, items: items.map(index => {
+          if (!Number.isInteger(index) || !tracks[index]) throw Error();
+          used.add(index);
+          return tracks[index];
+        }) };
+      });
+      if (used.size !== tracks.length) throw Error();
+      return { lists, error: '' };
+    } catch {
+      return { lists: [], error: '无法读取歌单，原记录未改动。请检查存储权限或恢复备份。' };
+    }
+  }
+  function save(lists) {
+    const tracks = [], indexes = new Map();
+    const encoded = lists.map(({ id, name, items }) => ({
+      id, name, items: items.map(item => {
+        const identity = key(item);
+        if (!indexes.has(identity)) {
+          indexes.set(identity, tracks.length);
+          tracks.push(item);
+        }
+        return indexes.get(identity);
+      })
+    }));
+    localStorage.setItem(storageKey, JSON.stringify({ version: 1, tracks, lists: encoded }));
+  }
+  // Read the latest snapshot on each change. A single write also commits the
+  // updated track table, including removal of the last reference to a song.
+  function change(action, id, name = '', candidates = []) {
+    const state = read();
+    if (state.error) return state;
+    let list = action === 'create' ? null : state.lists.find(entry => entry.id === id);
+    if (action !== 'create' && !list) return { error: '歌单已不存在，请重新选择。' };
+    if (action === 'create' || action === 'rename') {
+      name = name.trim();
+      if (!validName(name)) return { error: '请填写 1 到 100 个字符的歌单名，避开默认列表名称。' };
+      if (state.lists.some(entry => entry !== list && entry.name === name)) return { error: '此歌单名已存在。' };
+    }
+    let added = 0, skipped = 0;
+    if (action === 'create') {
+      list = { id: crypto.randomUUID(), name, items: [] };
+      state.lists.push(list);
+    }
+    if (action === 'create' || action === 'add') {
+      const keys = new Set(list.items.map(key));
+      for (const candidate of candidates) {
+        const item = metadata(candidate);
+        if (!item) { skipped++; continue; }
+        if (keys.has(key(item))) continue;
+        list.items.push(item);
+        keys.add(key(item));
+        added++;
+      }
+      if (candidates.length && skipped === candidates.length) return { error: '曲目缺少可靠身份，无法添加。' };
+    } else if (action === 'rename') {
+      list.name = name;
+    } else if (action === 'delete') {
+      state.lists = state.lists.filter(entry => entry !== list);
+    } else if (action === 'remove') {
+      list.items = list.items.filter(item => key(item) !== key(candidates[0]));
+    } else {
+      return { error: '未知的歌单操作。' };
+    }
+    try {
+      save(state.lists);
+      return { ...state, id: list.id, added, skipped };
+    } catch {
+      return { error: '歌单未保存，原记录未改动。请检查存储权限或可用空间。' };
+    }
+  }
+  function combined(lists) {
+    const unique = new Map();
+    for (const list of lists) {
+      for (const item of list.items) {
+        if (!unique.has(key(item))) unique.set(key(item), item);
+      }
+    }
+    return [...unique.values()];
+  }
+  return { storageKey, read, change, combined };
 })();

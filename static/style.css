@@ -935,7 +935,22 @@ body:not(.audio-playing) .eq i { animation-play-state: paused; }
 .favorite-meta { min-width: 0; }
 .favorite-meta strong { display: block; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; line-height: 1.4; }
 .favorite-meta small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; margin-top: 4px; }
-.favorite-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.playlist-tools, .playlist-tools .inline-control { min-width: 0; max-width: 100%; }
+.playlist-tools select { min-width: 0; max-width: min(52vw, 360px); }
+.playlist-field { display: grid; gap: 6px; margin: 12px 0; font-size: 13px; }
+.playlist-field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  color: var(--text);
+  background: var(--surface);
+}
+#playlistForm .format-actions { margin-top: 18px; }
+.favorite-meta small span { min-width: 0; overflow-wrap: anywhere; }
+.favorite-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; }
 .favorite-actions button { padding: 0 10px; min-height: 32px; font-size: 12px; }
 
 /* Settings Cards */
@@ -1693,6 +1708,9 @@ kbd {
 
   .favorite-item { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .favorite-item .r-cover { display: none; }
+  .playlist-tools .inline-control { width: 100%; }
+  .playlist-tools select { flex: 1; max-width: none; }
+  .playlist-tools button, .favorite-actions button { min-height: 40px; }
 
   .results-toolbar { bottom: calc(var(--player-h) + 6px); }
   .toast { bottom: calc(var(--player-h) + 10px); }

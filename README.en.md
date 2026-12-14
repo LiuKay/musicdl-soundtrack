@@ -45,6 +45,7 @@ Sources include Migu, NetEase, Kuwo, QQ Music, Kugou, 5sing, Jamendo and Spotify
 - **Where are files saved?** Desktop defaults to `~/Downloads/Soundtrack/` and offers folder selection in Downloads. Source runs use `downloads/<source>/`. Completed tasks and Local music offer file actions.
 - **What if search fails?** Retry the failed source or choose another; other results, selections and the active queue remain.
 - **Does caching replace downloads?** Cache is temporary, automatically cleaned and not guaranteed offline. Download permanent copies.
+- **How do I create a playlist?** Choose “新建歌单” in Favorites or select search results and choose “加入歌单”. Select “全部歌单 · 去重” to play across all named playlists with each version included once. [See an example](docs/playlists-desktop.png)
 - **Do favorites and queues persist?** They are saved in this browser or desktop profile. Reopening stays paused; play fetches the same recording again. Clearing site data removes these records.
 - **How do updates work?** Settings shows your version and checks stable releases. Open the release page to download/install manually. Startup checks can be disabled.
 
