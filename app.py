@@ -337,6 +337,12 @@ def _display_text(value, fallback=''):
     return fallback if text.lower() in ('', 'null', 'none', 'undefined', 'n/a', 'nan') else text
 
 
+def _clean_lyric(value):
+    text = '' if value is None else str(value)
+    stripped = text.strip()
+    return '' if stripped.lower() in ('', 'null', 'none', 'undefined') else text
+
+
 def _source_label(value):
     text = _display_text(value)
     for ident, info in SUPPORTED_SOURCES.items():
@@ -364,7 +370,7 @@ def _track_payload(song_info, token):
         'file_size': s(song_info.file_size),
         'duration': s(song_info.duration),
         'cover_url': s(song_info.cover_url),
-        'has_lyric': bool(getattr(song_info, 'lyric', None)),
+        'has_lyric': bool(_clean_lyric(getattr(song_info, 'lyric', None))),
         'lossless': ext in {'flac', 'wav', 'ape', 'alac'},
         **_quality_payload(song_info),
     }
@@ -1090,7 +1096,10 @@ def run_download(download_id, token):
         with requests.get(url, headers=entry['headers'], cookies=entry['cookies'],
                           stream=True, timeout=(10, 30), verify=False) as resp:
             resp.raise_for_status()
-            total = int(float(resp.headers.get('Content-Length', 0) or 0))
+            try:
+                total = int(float(resp.headers.get('Content-Length', 0) or 0))
+            except (TypeError, ValueError):
+                total = 0
             if total <= 0:
                 total = int(getattr(song, 'file_size_bytes', 0) or 0)
             _set_dl(download_id, status='downloading', total=total, downloaded=0,
@@ -1645,7 +1654,7 @@ def api_lyric(token):
     entry = REGISTRY.get(token)
     if not entry:
         return jsonify({'lyric': ''})
-    return jsonify({'lyric': getattr(entry['song_info'], 'lyric', '') or ''})
+    return jsonify({'lyric': _clean_lyric(getattr(entry['song_info'], 'lyric', ''))})
 
 
 @app.route('/api/download', methods=['POST'])
@@ -1959,12 +1968,14 @@ def api_library_cover(relative):
         return '', 404
     root = os.path.realpath(DOWNLOAD_DIR)
     audio_path = os.path.realpath(os.path.join(root, relative))
-    metadata = _read_download_metadata(audio_path)
-    cover_path = _existing_download_cover(audio_path, metadata)
     try:
-        if os.path.commonpath((root, audio_path)) != root or not cover_path:
+        if os.path.commonpath((root, audio_path)) != root:
             return '', 404
     except ValueError:
+        return '', 404
+    metadata = _read_download_metadata(audio_path)
+    cover_path = _existing_download_cover(audio_path, metadata)
+    if not cover_path:
         return '', 404
     cover_mime = metadata.get('cover_mime', 'image/jpeg')
     if cover_mime not in COVER_MIME_TYPES:

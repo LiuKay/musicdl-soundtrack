@@ -7,9 +7,9 @@
     <meta name="theme-color" content="#0d0c0a">
     <meta
       name="description"
-      content="声轨 Soundtrack：本地音乐搜索、播放与下载界面，提供独立队列、随机与循环、多选下载、来源状态和同步歌词。支持本机浏览器、macOS 与 Windows。"
+      content="声轨 Soundtrack：本地音乐搜索、播放与下载界面，支持浅色/深色模式、多版本比较、独立队列、多歌单收藏、内置离线 MP3 转换与双栏沉浸歌词舞台。支持本机浏览器、macOS 与 Windows。"
     >
-    <title>声轨 Soundtrack · 搜索、排队播放、多选下载</title>
+    <title>声轨 Soundtrack · 搜索、试听、多歌单与本地下载</title>
     <link rel="stylesheet" href="style.css">
   </head>
   <body>
@@ -19,8 +19,8 @@
         <div class="intro-copy">
           <h1 id="product-title">声轨 <span>Soundtrack</span></h1>
           <p>
-            搜索音乐，安排接下来要听的歌，再把选中的歌曲下载到本地。
-            由 musicdl 驱动，可在本机浏览器运行，也可打包为 macOS / Windows 桌面应用。
+            搜索喜欢的音乐，比较来源与音质，试听后下载到本地。
+            由 musicdl 驱动，支持浅色/深色主题、多歌单管理与离线 MP3 转换，可在本机浏览器或 macOS / Windows 桌面应用运行。
           </p>
         </div>
       </section>
@@ -28,47 +28,47 @@
       <section class="interface" aria-labelledby="interface-title">
         <div class="section-label">
           <p>Interface / 01</p>
-          <h2 id="interface-title">逐条看结果，选好再下载。</h2>
+          <h2 id="interface-title">比较来源和音质，选好再下载。</h2>
         </div>
         <figure class="interface-frame">
-          <a class="screenshot-link" href="interface-desktop.webp" aria-label="查看搜索与多选下载界面原图">
+          <a class="screenshot-link" href="soundtrack.png" aria-label="查看声轨深色主界面与沉浸歌词舞台原图">
           <img
-            src="interface-desktop.webp"
+            src="soundtrack.png"
             width="1280"
             height="900"
             fetchpriority="high"
-            alt="声轨浅色主界面：咪咕来源搜索完成，勾选两首歌曲后可批量下载，底部为常驻播放器"
+            alt="声轨深色主界面：顶部统一搜索与音乐来源胶囊、多版本音质比较、双栏唱片频谱歌词舞台与常驻底栏播放器"
           >
           </a>
-          <figcaption>当前源码截图 · 来源状态 / 多选下载 · 点击图片查看原图</figcaption>
+          <figcaption>当前源码截图 · 深色主题 / 多版本比较 / 沉浸歌词舞台 · 点击图片查看原图</figcaption>
         </figure>
         <ul class="capability-list">
-          <li><strong>来源各自显示状态</strong><p>默认开启咪咕，可选网易云、酷我、QQ、酷狗、5sing、Jamendo 和 Spotify。结果逐条出现，超时或失败单独提示。</p></li>
-          <li><strong>一次选择，多首下载</strong><p>勾选歌曲或全选当前结果，按所设的 1–5 首并发数下载。已下载歌曲可在本地资料库中播放和管理。</p></li>
+          <li><strong>来源胶囊与多版本分组</strong><p>默认开启咪咕，可在搜索框下方多选网易云、酷我、QQ、酷狗、5sing、Jamendo 和 Spotify。相同录音按版本分组，默认优先无损与已知码率，失败来源可单独重试。</p></li>
+          <li><strong>批量下载与内置 MP3 转换</strong><p>勾选曲目后通过底部浮现的批量栏下载，支持 1–5 首并发、原始 FLAC 与内置离线 320 kbps MP3 转换；已有文件自动预检跳过，避免重复下载。</p></li>
         </ul>
       </section>
 
-      <section class="interface" aria-labelledby="queue-title">
+      <section class="interface" aria-labelledby="playlists-title">
         <div class="section-label">
-          <p>Playback / 02</p>
-          <h2 id="queue-title">继续找歌，不打断当前队列。</h2>
+          <p>Library &amp; Playlists / 02</p>
+          <h2 id="playlists-title">收藏与多歌单，跨刷新保留。</h2>
         </div>
         <figure class="interface-frame">
-          <a class="screenshot-link" href="interface-queue.webp" aria-label="查看独立播放队列界面原图">
-            <img src="interface-queue.webp" width="1280" height="900" loading="lazy" alt="独立播放队列面板：查看八首歌曲、移除待播曲目或清空待播，底部保留播放与循环控制">
+          <a class="screenshot-link" href="playlists-desktop.png" aria-label="查看多歌单与收藏管理界面原图">
+            <img src="playlists-desktop.png" width="1280" height="800" loading="lazy" alt="声轨多歌单界面：顶部筛选框、下拉歌单切换、新建/重命名/删除、排序与备份操作">
           </a>
-          <figcaption>当前源码截图 · 独立队列 / 随机与循环 · 点击图片查看原图</figcaption>
+          <figcaption>当前源码截图 · 多歌单管理 / 跨歌单去重 / 独立播放队列 · 点击图片查看原图</figcaption>
         </figure>
         <ul class="capability-list">
-          <li><strong>按自己的顺序听</strong><p>播放全部、插入下一首或移除待播歌曲，也可以切换随机、列表循环与单曲循环。重新搜索不会清空当前队列。</p></li>
-          <li><strong>歌词与缓存随手可用</strong><p>打开同步歌词，点击歌词行跳转；开启边听边存，并设置 512 MB–5 GB 的缓存上限。手机布局保留队列、进度和多选操作。</p></li>
+          <li><strong>独立队列与多歌单管理</strong><p>新建、重命名、排序和备份多个歌单，或用「全部歌单 · 去重」合并播放；刷新后保留当前曲目附近 200 首队列、循环/随机模式与可选播放位置。</p></li>
+          <li><strong>本地音乐与沉浸播放舞台</strong><p>本地音乐支持内嵌标签读取、筛选排序、导出 MP3 与安全移至废纸篓；点击封面或「歌词」展开双栏实时频谱与同步歌词舞台，手机端同样提供完整播控。</p></li>
         </ul>
       </section>
 
       <section class="usage-note" aria-labelledby="usage-title">
         <h2 id="usage-title">使用前了解</h2>
         <p>这里是项目展示页，不提供在线搜索或下载服务。实际使用需在本机启动应用，并能访问所选音乐来源；来源可用性和音质取决于网络、接口与访问权限。</p>
-        <p>播放队列和模式刷新后重置。收藏、歌单链接导入、下载断点续传尚未提供；当前只处理可用的直接音频链接，不支持专用媒体解密、HLS 合并或转码。Apple Music 风格仅指界面设计，不代表接入其服务。</p>
+        <p>收藏、歌单和队列仅保存在当前浏览器或桌面应用本机存储中，不跨设备同步（支持导出/导入 JSON 备份）。当前不提供第三方平台歌单链接导入、专用媒体解密、HLS 合并或下载断点续传。Apple Music 风格仅指界面设计，不代表接入其服务。</p>
         <p>请仅下载你有权使用的内容，并遵守来源平台条款。截图展示当前源码功能，发行包请以对应 Release 说明为准。</p>
       </section>
 

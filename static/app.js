@@ -184,6 +184,16 @@ function confirmMusicTrash(name) {
     dialog.showModal();
   });
 }
+function confirmDownloadCancel() {
+  const dialog = $('#downloadCancelDialog');
+  if (!dialog?.showModal) return Promise.resolve(typeof confirm === 'function' ? confirm('取消这个任务？未完成的下载会停止并清理临时文件。') : true);
+  if (dialog.open) return Promise.resolve(false);
+  dialog.returnValue = '';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'cancel'), { once: true });
+    dialog.showModal();
+  });
+}
 $('#cacheManage').onclick = () => {
   const open = !$('#cachePanel').classList.contains('open');
   setPanel(open ? 'cachePanel' : null);
@@ -428,12 +438,13 @@ function playFavorites(items, index = 0) {
 
 let playlistId = '';
 function openPlaylistDialog(action, candidates = []) {
+  const dialog = $('#playlistDialog'), target = $('#playlistTarget'), name = $('#playlistName');
+  if (dialog.open) return;
   const { lists, error } = PlaylistState.read();
   if (error) { toast(error); return; }
   const current = lists.find(list => list.id === playlistId);
   const adding = action === 'add', deleting = action === 'delete';
   if (!adding && action !== 'create' && !current) return;
-  const dialog = $('#playlistDialog'), target = $('#playlistTarget'), name = $('#playlistName');
   const titles = { create: '新建歌单', add: '加入歌单', rename: '重命名歌单', delete: '删除歌单' };
   $('#playlistDialogTitle').textContent = titles[action];
   $('#playlistConfirm').textContent = deleting ? '确认删除' : adding ? '加入' : '保存';
@@ -450,6 +461,7 @@ function openPlaylistDialog(action, candidates = []) {
   };
   target.onchange();
   $('#playlistCancel').onclick = () => dialog.close();
+  if ($('#playlistClose')) $('#playlistClose').onclick = () => dialog.close();
   $('#playlistForm').onsubmit = event => {
     event.preventDefault();
     const operation = adding && !target.value ? 'create' : action;
@@ -535,7 +547,7 @@ function renderFavorites() {
     row.className = 'favorite-item' + (active ? ' playing' : '');
     const cover = document.createElement('div');
     cover.className = 'r-cover';
-    cover.innerHTML = `<span class="ph" aria-hidden="true">♪</span>`;
+    cover.innerHTML = `<span class="ph" aria-hidden="true">♪</span><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>`;
     const meta = document.createElement('div'); meta.className = 'favorite-meta';
     const name = document.createElement('strong');
     name.className = 'favorite-title';
@@ -713,6 +725,7 @@ function runSearch(sourceOverride = null) {
   visibleSearchTokens = []; resultGroups = []; focusedResultToken = null;
   $('#searchFilters').hidden = true;
   $('#searchFilterEmpty').hidden = true;
+  if ($('#searchFilterCount')) $('#searchFilterCount').textContent = '';
   selectedTokens.clear();
   pruneTracks();
   updateSelection();
@@ -781,6 +794,7 @@ function runSearch(sourceOverride = null) {
     pending.forEach(id => setSourceState(id, 'error', '连接中断'));
     es.close(); searchES = null;
     $('#searchBtn').disabled = false;
+    if (queue.length > 0) renderSearchResults();
     setStatus(sourceRetries.size > 0, queue.length ? `共 ${queue.length} 个版本` : '');
     if (queue.length === 0) showSearchMessage('连接暂时中断', '可重试失败来源，或切换音乐来源后再试。');
   };
@@ -1510,8 +1524,8 @@ audio.addEventListener('timeupdate', () => {
 });
 function fmt(s) { if (!isFinite(s)) return '0:00'; s = Math.floor(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 
-dragControl($('#seekTrack'), (ratio) => { if (audio.duration) audio.currentTime = ratio * audio.duration; });
-if ($('#stageSeekTrack')) dragControl($('#stageSeekTrack'), (ratio) => { if (audio.duration) audio.currentTime = ratio * audio.duration; });
+dragControl($('#seekTrack'), (ratio) => { if (!audio.duration) return false; audio.currentTime = ratio * audio.duration; });
+if ($('#stageSeekTrack')) dragControl($('#stageSeekTrack'), (ratio) => { if (!audio.duration) return false; audio.currentTime = ratio * audio.duration; });
 let preMuteVolume = volume || .75;
 const volFill = $('#volFill');
 volFill.style.width = (volume * 100) + '%';
@@ -1533,7 +1547,7 @@ window.addEventListener('pagehide', saveSession);
 
 function dragControl(track, onSet) {
   const set = (ratio) => {
-    onSet(ratio);
+    if (onSet(ratio) === false) return;
     track.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
   };
   const handle = (e) => {
@@ -1710,6 +1724,14 @@ function setPanel(name) {
   $('#mobileDownloadsButton')?.classList.toggle('on', name === 'dlDrawer');
   $('#mobileDownloadsButton')?.setAttribute('aria-expanded', String(name === 'dlDrawer'));
   focusTarget?.focus();
+  if (name === 'lyricsPanel') {
+    const scroll = $('#lyricsScroll');
+    const active = scroll?.querySelector?.('.lr.active');
+    if (active) {
+      const top = Math.max(0, active.offsetTop - scroll.clientHeight / 2 + active.clientHeight / 2);
+      scroll.scrollTo?.({ top, behavior: 'auto' });
+    }
+  }
   if (typeof syncViz === 'function') syncViz();
 }
 function handlePanelFocus(event) {
@@ -1733,8 +1755,18 @@ document.querySelectorAll('[data-switch-panel]').forEach(tab => {
     const target = tab.dataset.switchPanel;
     if (target === 'queuePanel') renderQueue();
     setPanel(target);
+    $('#' + target)?.querySelector('[role="tab"][aria-selected="true"]')?.focus();
     if (target === 'dlDrawer') { loadLibrary(); restoreDownloads(); }
   };
+});
+document.querySelectorAll('.inspector-tabs').forEach(tablist => {
+  tablist.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    const switcher = tablist.querySelector('[data-switch-panel]');
+    if (!switcher) return;
+    event.preventDefault();
+    switcher.click();
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -2497,7 +2529,7 @@ function trackDownload(id, item, btn, release = () => {}, initial = null) {
   downloadTasks.set(id, task);
   item.querySelector('.dl-retry').onclick = () => retryDownloadTask(id);
   item.querySelector('.dl-delete').onclick = async (e) => {
-    if (!['done', 'error', 'interrupted'].includes(task.status) && !confirm('取消这个任务？未完成的下载会停止并清理临时文件。')) return;
+    if (!['done', 'error', 'interrupted'].includes(task.status) && !await confirmDownloadCancel()) return;
     const button = e.currentTarget;
     button.disabled = true;
     try {

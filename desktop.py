@@ -13,15 +13,11 @@ DEFAULT_DOWNLOAD_DIR = Path.home() / 'Downloads' / 'Soundtrack'
 if sys.platform == 'darwin':
     SETTINGS_DIR = Path.home() / 'Library' / 'Application Support' / 'Soundtrack'
 elif os.name == 'nt':
-    SETTINGS_DIR = Path(os.environ.get(
-        'APPDATA', Path.home() / 'AppData' / 'Roaming',
-    )) / 'Soundtrack'
+    SETTINGS_DIR = Path(os.environ.get('APPDATA') or (Path.home() / 'AppData' / 'Roaming')) / 'Soundtrack'
 else:
-    SETTINGS_DIR = Path(os.environ.get(
-        'XDG_CONFIG_HOME', Path.home() / '.config',
-    )) / 'Soundtrack'
+    SETTINGS_DIR = Path(os.environ.get('XDG_CONFIG_HOME') or (Path.home() / '.config')) / 'Soundtrack'
 # Packaged smoke tests use an isolated profile as well as isolated audio folders.
-SETTINGS_DIR = Path(os.environ.get('SOUNDTRACK_SETTINGS_DIR', SETTINGS_DIR)).expanduser()
+SETTINGS_DIR = Path(os.environ.get('SOUNDTRACK_SETTINGS_DIR') or SETTINGS_DIR).expanduser()
 SETTINGS_PATH = SETTINGS_DIR / 'settings.json'
 QUIT_DOWNLOAD_MESSAGE = (
     '仍有正在提交或未完成的下载、转换任务（包括排队和取消中的任务）。\n\n'
@@ -74,7 +70,10 @@ class DesktopApi:
         if not selected:
             return None
         path = Path(selected[0]).resolve()
-        if not path.is_dir():
+        if not path.is_dir() or not os.access(path, os.W_OK):
+            return None
+        cache = Path(self.app_module.CACHE_DIR).resolve()
+        if path == cache or path in cache.parents or cache in path.parents:
             return None
         _save_download_dir(path)
         self.app_module.DOWNLOAD_DIR = str(path)
@@ -144,10 +143,12 @@ def main():
         'SOUNDTRACK_DOWNLOAD_DIR',
         str(_load_download_dir()),
     )
-    cache_root = (
-        Path.home() / 'Library' / 'Caches' if sys.platform == 'darwin'
-        else Path(os.environ.get('LOCALAPPDATA', Path.home() / '.cache'))
-    )
+    if sys.platform == 'darwin':
+        cache_root = Path.home() / 'Library' / 'Caches'
+    elif os.name == 'nt':
+        cache_root = Path(os.environ.get('LOCALAPPDATA') or (Path.home() / 'AppData' / 'Local'))
+    else:
+        cache_root = Path(os.environ.get('XDG_CACHE_HOME') or (Path.home() / '.cache'))
     os.environ.setdefault(
         'SOUNDTRACK_CACHE_DIR',
         str(cache_root / 'Soundtrack' / 'audio'),
@@ -171,6 +172,7 @@ def main():
         js_api=DesktopApi(app_module),
         width=1280,
         height=800,
+        min_size=(840, 560),
         confirm_close=True,
         localization={'global.quitConfirmation': QUIT_DOWNLOAD_MESSAGE,
                       'global.quit': '退出声轨', 'global.cancel': '取消', 'global.ok': '确定'},
