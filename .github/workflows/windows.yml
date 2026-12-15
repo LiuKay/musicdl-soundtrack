@@ -42,11 +42,14 @@ jobs:
       - name: Regression tests
         shell: pwsh
         env:
-          SOUNDTRACK_FFMPEG: ${{ github.workspace }}\build\audio-tools\bin\ffmpeg.exe
-          SOUNDTRACK_FFPROBE: ${{ github.workspace }}\build\audio-tools\bin\ffprobe.exe
+          PYTHONUTF8: '1'
         run: |
-          .venv\Scripts\python.exe -m unittest -v test_app.py test_audio_formats.py test_download_workflow.py test_task_recovery.py test_product.py
+          $env:SOUNDTRACK_FFMPEG = (Resolve-Path build/audio-tools/bin/ffmpeg.exe).Path
+          $env:SOUNDTRACK_FFPROBE = (Resolve-Path build/audio-tools/bin/ffprobe.exe).Path
+          python -m unittest -v test_app.py test_audio_formats.py test_download_workflow.py test_task_recovery.py test_product.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test test_ui.cjs test_session.cjs test_favorites.cjs test_product.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test
         shell: pwsh
         run: |
