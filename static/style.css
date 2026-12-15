@@ -593,7 +593,7 @@ p { text-wrap: pretty; }
 /* Unified High-Signal Track List & Tree Variants (No Zebra Striping!) */
 .results-head, .row {
   display: grid;
-  grid-template-columns: 36px 44px minmax(140px, 1.8fr) minmax(80px, 1fr) 56px 68px 78px 116px;
+  grid-template-columns: 36px 44px minmax(140px, 1.8fr) minmax(80px, 1fr) 56px 68px 78px 140px;
   align-items: center;
   gap: 8px;
   padding: 0 8px;
@@ -785,8 +785,9 @@ body:not(.audio-playing) .eq i { animation-play-state: paused; }
 }
 
 .r-act { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
-.r-act button { width: 36px; height: 36px; min-height: 36px; color: var(--muted); display: grid; place-items: center; }
+.r-act button { width: 32px; height: 32px; min-height: 32px; color: var(--muted); display: grid; place-items: center; }
 .r-act .a-play { color: var(--text); }
+.r-act .a-more, .library-icon-btns .library-more { font-size: 16px; line-height: 1; }
 .a-dl.is-downloaded { color: var(--green); }
 .a-dl.busy { opacity: .5; pointer-events: none; }
 .a-dl.busy svg { animation: spin 1s linear infinite; }
@@ -794,9 +795,9 @@ body:not(.audio-playing) .eq i { animation-play-state: paused; }
 .results.no-size .r-size, .results-head.no-size .col-size,
 .results.no-album .r-album, .results-head.no-album .col-album { display: none; }
 @media (min-width: 1101px) {
-  .results.no-size .row, .results-head.no-size { grid-template-columns: 36px 44px minmax(140px, 1.8fr) minmax(80px, 1fr) 56px 78px 116px; }
-  .results.no-album .row, .results-head.no-album { grid-template-columns: 36px 44px minmax(140px, 1.4fr) 56px 68px 78px 116px; }
-  .results.no-album.no-size .row, .results-head.no-album.no-size { grid-template-columns: 36px 44px minmax(140px, 1.4fr) 56px 78px 116px; }
+  .results.no-size .row, .results-head.no-size { grid-template-columns: 36px 44px minmax(140px, 1.8fr) minmax(80px, 1fr) 56px 78px 140px; }
+  .results.no-album .row, .results-head.no-album { grid-template-columns: 36px 44px minmax(140px, 1.4fr) 56px 68px 78px 140px; }
+  .results.no-album.no-size .row, .results-head.no-album.no-size { grid-template-columns: 36px 44px minmax(140px, 1.4fr) 56px 78px 140px; }
 }
 
 /* Contextual Floating Glass Batch Bar (Appears ONLY when tracks are checked) */
@@ -957,8 +958,17 @@ body:not(.audio-playing) .eq i { animation-play-state: paused; }
 }
 #playlistForm .format-actions { margin-top: 18px; }
 .favorite-meta small span { min-width: 0; overflow-wrap: anywhere; }
+.playlist-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.playlist-tag {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
 .favorite-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; }
 .favorite-actions button { padding: 0 10px; min-height: 32px; font-size: 12px; }
+.favorite-actions .fav-toggle[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in oklab, var(--accent) 40%, var(--line)); background: var(--accent-soft); }
 
 /* Settings Cards */
 .settings-grid {
@@ -1063,10 +1073,10 @@ kbd {
 .np-quality { flex-shrink: 0; }
 
 .np-quick-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.np-favorite-btn, .np-download-btn {
-  width: 36px;
-  height: 36px;
-  min-height: 36px;
+.np-favorite-btn, .np-playlist-btn, .np-download-btn {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
   display: grid;
   place-items: center;
   color: var(--muted);
@@ -1242,7 +1252,11 @@ kbd {
 .stage-meta h2 { font-size: 20px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 .stage-meta p { font-size: 13px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
 .viz { width: 220px; height: 40px; border-radius: var(--r-sm); color: var(--accent); }
+.stage-seek { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 320px; }
 .stage-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.stage-secondary-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.stage-icon-btn[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in oklab, var(--accent) 40%, var(--line)); background: var(--accent-soft); }
+.stage-icon-btn[aria-pressed="true"] path { fill: currentColor; }
 
 .stage-right { height: 100%; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
 .lyrics-scroll {
@@ -1552,7 +1566,7 @@ kbd {
   :root { --sidebar-w: 188px; }
   .topbar, .results-wrap { padding-inline: 20px; }
   .col-size, .r-size, .col-album, .r-album { display: none; }
-  .results-head, .row { grid-template-columns: 36px 42px minmax(100px, 1fr) 54px 72px 112px; gap: 6px; }
+  .results-head, .row { grid-template-columns: 36px 42px minmax(100px, 1fr) 54px 72px 136px; gap: 6px; }
   .stage-body { grid-template-columns: 220px minmax(0, 1fr); gap: 24px; padding: 20px 24px; }
   .vol-track { width: 64px; }
 }
@@ -1561,7 +1575,7 @@ kbd {
   :root { --sidebar-w: 168px; }
   .col-src, .r-src, .col-dur, .r-dur { display: none; }
   .track-source-inline { display: inline; }
-  .results-head, .row { grid-template-columns: 36px 42px minmax(0, 1fr) 110px; gap: 6px; }
+  .results-head, .row { grid-template-columns: 36px 42px minmax(0, 1fr) 136px; gap: 6px; }
   .vol { display: none; }
   .player { grid-template-columns: minmax(0, 1fr) minmax(200px, 1.1fr) auto; gap: 12px; padding-inline: 16px; }
   .stage-body { grid-template-columns: 1fr; overflow-y: auto; align-items: start; }
@@ -1592,7 +1606,7 @@ kbd {
   }
   .search { width: 100%; max-width: none; }
   .search input { font-size: 16px; }
-  .search-kbd, .task-ring-label { display: none; }
+  .search-kbd, .task-ring-label, #downloadsButton { display: none; }
   .task-ring-btn { padding: 0 10px; }
 
   .results-wrap {
@@ -1702,7 +1716,7 @@ kbd {
   /* Track list mobile optimization */
   .sourcebar { flex-basis: 100%; }
   .results-head { display: none; }
-  .row { grid-template-columns: 34px minmax(0, 1fr) 104px; padding: 4px 2px; gap: 4px; }
+  .row { grid-template-columns: 34px minmax(0, 1fr) 132px; padding: 4px 2px; gap: 4px; }
   .r-cover { display: none; }
   .variant-row::after { left: 44px; }
   .r-title:has(.version-toggle) { display: block; }
