@@ -474,6 +474,7 @@ function renderFavorites() {
   items.forEach((item, index) => {
     const row = document.createElement('li');
     const itemKey = FavoritesState.key(item);
+    row.dataset.favoriteKey = itemKey;
     const active = Boolean(currentToken && FavoritesState.key(tracks.get(currentToken)) === itemKey);
     row.className = 'favorite-item' + (active ? ' playing' : '');
     const cover = document.createElement('div');
@@ -997,7 +998,7 @@ function ensureAudioGraph() {
   analyser.connect(gainNode);
   gainNode.connect(audioCtx.destination);
   vizData = new Uint8Array(analyser.frequencyBinCount);
-  drawViz();
+  syncViz();
 }
 
 function cancelPlaybackRequest() {
@@ -1168,6 +1169,12 @@ function showNowPlaying(token, t) {
   document.querySelectorAll('.row.playing,.library-item.playing,.favorite-item.playing').forEach(r => r.classList.remove('playing'));
   const row = document.querySelector(`[data-token="${token}"]`);
   if (row) row.classList.add('playing');
+  const activeFavKey = typeof FavoritesState === 'object' ? FavoritesState.key(t) : '';
+  if (activeFavKey) {
+    document.querySelectorAll('.favorite-item').forEach(item => {
+      if (item.dataset.favoriteKey === activeFavKey) item.classList.add('playing');
+    });
+  }
 }
 
 function resetShuffle(first = currentToken) {
@@ -1317,6 +1324,7 @@ function syncPlayIcon(playing) {
   document.body.classList.toggle('audio-playing', playing);
   if (currentToken) mediaControls.state(playing && !audio.paused);
   else mediaControls.clear();
+  if (typeof syncViz === 'function') syncViz();
 }
 
 /* time + seek */
@@ -1394,28 +1402,56 @@ function dragControl(track, onSet) {
 }
 
 /* visualizer */
-function drawViz() {
-  const canvas = $('#viz'), ctx = canvas.getContext('2d');
+let vizColor = '#b82742';
+function refreshVizColor() {
+  const canvas = $('#viz');
+  if (!canvas || typeof getComputedStyle !== 'function') return;
+  const resolved = getComputedStyle(canvas).color;
+  if (resolved) vizColor = resolved;
+}
+function stopViz() {
+  if (vizRAF) { cancelAnimationFrame(vizRAF); vizRAF = null; }
+}
+function drawVizFrame(active) {
+  const canvas = $('#viz');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
   const dpr = window.devicePixelRatio || 1;
-  const W = canvas.width = 240 * dpr, H = canvas.height = 44 * dpr;
+  const W = 240 * dpr, H = 44 * dpr;
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  ctx.clearRect(0, 0, W, H);
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const bars = 32;
+  let data;
+  if (active && analyser && !audio.paused) { analyser.getByteFrequencyData(vizData); data = vizData; }
+  ctx.fillStyle = vizColor || '#b82742';
+  const gap = 3 * dpr, bw = (W - gap * (bars - 1)) / bars;
+  for (let i = 0; i < bars; i++) {
+    const v = data ? (data[Math.floor(i * data.length / bars)] / 255) : 0.08;
+    const bh = Math.max(3 * dpr, v * H);
+    const x = i * (bw + gap), y = (H - bh) / 2;
+    const r = Math.min(bw / 2, 2.5 * dpr);
+    roundRect(ctx, x, y, bw, bh, r); ctx.fill();
+  }
+}
+function syncViz() {
+  const panelOpen = Boolean($('#lyricsPanel')?.classList.contains('open'));
+  const reduced = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  if (!panelOpen || audio.paused || reduced) {
+    stopViz();
+    if (panelOpen) { refreshVizColor(); drawVizFrame(false); }
+    return;
+  }
+  refreshVizColor();
+  if (vizRAF) return;
   const render = () => {
-    vizRAF = requestAnimationFrame(render);
-    ctx.clearRect(0, 0, W, H);
-    const bars = 32;
-    let data;
-    if (analyser && !audio.paused) { analyser.getByteFrequencyData(vizData); data = vizData; }
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#c92c48';
-    const gap = 3 * dpr, bw = (W - gap * (bars - 1)) / bars;
-    for (let i = 0; i < bars; i++) {
-      let v;
-      if (data) { v = (data[Math.floor(i * data.length / bars)] / 255); }
-      else { v = 0.08 + 0.05 * Math.abs(Math.sin(Date.now() / 540 + i * 0.4)); }
-      const bh = Math.max(3 * dpr, v * H);
-      const x = i * (bw + gap), y = (H - bh) / 2;
-      const r = Math.min(bw / 2, 2.5 * dpr);
-      roundRect(ctx, x, y, bw, bh, r); ctx.fill();
+    if (!$('#lyricsPanel')?.classList.contains('open') || audio.paused
+      || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      vizRAF = null;
+      return;
     }
+    vizRAF = requestAnimationFrame(render);
+    drawVizFrame(true);
   };
   render();
 }
@@ -1494,7 +1530,7 @@ function syncLyric(c) {
   if (el) {
     el.classList.add('active');
     if ($('#lyricsPanel').classList.contains('open')) {
-      const top = el.offsetTop - scroll.clientHeight / 2 + el.clientHeight / 2;
+      const top = Math.max(0, el.offsetTop - scroll.clientHeight / 2 + el.clientHeight / 2);
       scroll.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     }
   }
@@ -1516,6 +1552,7 @@ function setPanel(name) {
   $('#mobileDownloadsButton')?.classList.toggle('on', name === 'dlDrawer');
   $('#mobileDownloadsButton')?.setAttribute('aria-expanded', String(name === 'dlDrawer'));
   focusTarget?.focus();
+  if (typeof syncViz === 'function') syncViz();
 }
 function handlePanelFocus(event) {
   if (event.target.closest('dialog, #player')) return;
@@ -1760,6 +1797,7 @@ function clearLocalPlayback() {
   $('#seekTrack').setAttribute('aria-valuenow', '0');
   $('#seekTrack').setAttribute('aria-valuetext', '0:00 / 0:00');
   syncPlayIcon(false);
+  document.querySelectorAll('.row.playing,.library-item.playing,.favorite-item.playing').forEach(r => r.classList.remove('playing'));
   showNoLyrics();
   renderQueue();
 }
@@ -2132,6 +2170,7 @@ function removeDlItem(item) {
   if (item.dataset.downloadId) downloadTasks.delete(item.dataset.downloadId);
   item.remove();
   refreshTaskCounts();
+  if (typeof syncDownloadStream === 'function') syncDownloadStream();
 }
 
 function unfinishedDownloadCount() {
@@ -2241,10 +2280,47 @@ async function restoreDownloads() {
   }
 }
 
+let downloadStream = null;
+function closeDownloadStream() {
+  if (!downloadStream) return;
+  downloadStream.close();
+  downloadStream = null;
+}
+function syncDownloadStream() {
+  const active = [...downloadTasks.values()].filter(
+    task => !['done', 'error', 'cancelled', 'interrupted'].includes(task.status)
+  );
+  if (!active.length) { closeDownloadStream(); return; }
+  if (downloadStream) return;
+  // Multiplex all active downloads over one SSE connection to avoid exhausting
+  // the browser's 6-connection HTTP/1.1 per-origin pool during batch downloads.
+  const es = new EventSource('/api/downloads/progress');
+  downloadStream = es;
+  es.addEventListener('progress', ev => {
+    const data = JSON.parse(ev.data);
+    downloadTasks.get(data.download_id)?.update?.(data);
+  });
+  es.addEventListener('removed', ev => {
+    const data = JSON.parse(ev.data);
+    downloadTasks.get(data.download_id)?.drop?.();
+  });
+  es.addEventListener('idle', () => {
+    const stillActive = [...downloadTasks.values()].some(
+      task => !['done', 'error', 'cancelled', 'interrupted'].includes(task.status)
+    );
+    if (!stillActive) closeDownloadStream();
+  });
+  es.onerror = () => {
+    const stillActive = [...downloadTasks.values()].filter(
+      task => !['done', 'error', 'cancelled', 'interrupted'].includes(task.status)
+    );
+    if (!stillActive.length) { closeDownloadStream(); return; }
+    stillActive.forEach(task => task.onConnectionError?.());
+  };
+}
+
 function trackDownload(id, item, btn, release = () => {}, initial = null) {
   let restoring = Boolean(initial);
-  const es = initial && ['done', 'error', 'cancelled', 'interrupted'].includes(initial.status)
-    ? { close() {} } : new EventSource(`/api/download/${id}/progress`);
   item.dataset.downloadId = id;
   const task = { item, status: initial?.status || 'queued', record: initial || {} };
   downloadTasks.set(id, task);
@@ -2260,7 +2336,6 @@ function trackDownload(id, item, btn, release = () => {}, initial = null) {
         item.querySelector('.prog').textContent = '取消中…';
         return;
       }
-      es.close();
       release();
       removeDlItem(item);
       if (btn) btn.classList.remove('busy');
@@ -2302,7 +2377,9 @@ function trackDownload(id, item, btn, release = () => {}, initial = null) {
       if (item.querySelector('.dl-error').textContent !== errorText) item.querySelector('.dl-error').textContent = errorText;
       item.querySelector('.dl-retry').hidden = Boolean(d.restored);
       item.querySelector('.dl-delete').disabled = false;
-      es.close(); release(); if (btn) btn.classList.remove('busy'); return;
+      release(); if (btn) btn.classList.remove('busy');
+      if (typeof syncDownloadStream === 'function') syncDownloadStream();
+      return;
     }
     if (d.status === 'cancelling') {
       prog.textContent = '取消中…';
@@ -2312,8 +2389,9 @@ function trackDownload(id, item, btn, release = () => {}, initial = null) {
     if (d.status === 'cancelled') {
       removeDlItem(item);
       release();
-      es.close(); if (btn) btn.classList.remove('busy');
+      if (btn) btn.classList.remove('busy');
       toast('下载任务已删除');
+      if (typeof syncDownloadStream === 'function') syncDownloadStream();
       return;
     }
     if (d.status === 'queued') {
@@ -2350,30 +2428,33 @@ function trackDownload(id, item, btn, release = () => {}, initial = null) {
       refreshTaskCounts();
       release();
       if (!restoring) loadLibrary();
-      es.close(); if (btn) btn.classList.remove('busy');
+      if (btn) btn.classList.remove('busy');
       if (!restoring) toast('下载完成：' + (d.name || ''));
+      if (typeof syncDownloadStream === 'function') syncDownloadStream();
     }
+  };
+  task.update = update;
+  task.drop = () => {
+    release(); removeDlItem(item);
+    if (btn) btn.classList.remove('busy');
+    toast('任务已移除');
+    if (typeof syncDownloadStream === 'function') syncDownloadStream();
+  };
+  task.onConnectionError = () => {
+    item.classList.add('error');
+    item.querySelector('.prog').textContent = '进度连接中断，正在重连';
+    item.querySelector('.s').textContent = '请勿重复下载';
   };
   task.restore = record => {
     restoring = true;
     update(record);
     restoring = false;
   };
-  if (es.addEventListener) es.addEventListener('progress', ev => update(JSON.parse(ev.data)));
   if (initial) update(initial);
   restoring = false;
   refreshTaskCounts();
   scheduleDownloadMarkers();
-  es.onerror = ev => {
-    if (ev?.data) {
-      es.close(); release(); removeDlItem(item);
-      toast('任务已移除');
-      return;
-    }
-    item.classList.add('error');
-    item.querySelector('.prog').textContent = '进度连接中断，正在重连';
-    item.querySelector('.s').textContent = '请勿重复下载';
-  };
+  if (typeof syncDownloadStream === 'function') syncDownloadStream();
 }
 function mb(b) { return (b / 1048576).toFixed(1) + 'MB'; }
 
@@ -2562,6 +2643,10 @@ function applyThemePreference(mode, persist = false) {
       toast('无法保存主题偏好，当前会话仍可使用');
     }
   }
+  if (typeof refreshVizColor === 'function') {
+    refreshVizColor();
+    if (typeof syncViz === 'function') syncViz();
+  }
 }
 
 syncSystemThemeLabel();
@@ -2569,7 +2654,11 @@ applyThemePreference(readPreference(themeStorageKey));
 if (themePreference) {
   themePreference.onchange = () => applyThemePreference(themePreference.value, true);
 }
-darkMedia.addEventListener('change', syncSystemThemeLabel);
+darkMedia.addEventListener('change', () => {
+  syncSystemThemeLabel();
+  refreshVizColor();
+  syncViz();
+});
 window.addEventListener('storage', event => {
   if (event.key === null || event.key === themeStorageKey) {
     applyThemePreference(readPreference(themeStorageKey));

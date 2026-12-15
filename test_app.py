@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -864,6 +865,189 @@ class SearchCompatibilityTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), {'lyric': '[00:01.00]Hello'})
+
+    def test_removing_finished_download_receipt_before_worker_finally_keeps_audio(self):
+        download_id = 'done-race-download'
+        token = 'done-race-token'
+        entry = {
+            'song_info': SimpleNamespace(
+                download_url='https://example.test/audio.mp3',
+                song_name='Finished', singers='Artist', ext='mp3',
+                file_size_bytes=3,
+            ),
+            'source': 'MiguMusicClient', 'headers': {}, 'cookies': {},
+        }
+        upstream = mock.MagicMock()
+        upstream.__enter__.return_value = upstream
+        upstream.headers = {'Content-Length': '3'}
+        upstream.iter_content.return_value = [b'abc']
+        app.REGISTRY._tracks[token] = entry
+        old_active = app.DOWNLOAD_ACTIVE
+        real_finish = app._finish_download
+        try:
+            with tempfile.TemporaryDirectory() as root, \
+                    mock.patch.object(app, 'DOWNLOAD_DIR', root), \
+                    mock.patch.object(app.requests, 'get', return_value=upstream), \
+                    mock.patch.object(app, '_save_download_metadata'), \
+                    mock.patch.object(app, '_finish_download') as finish_dl:
+                client = app.app.test_client()
+
+                def finish_and_remove(*args, **kwargs):
+                    real_finish(*args, **kwargs)
+                    resp = client.delete(f'/api/download/{download_id}')
+                    self.assertEqual(resp.status_code, 204)
+
+                finish_dl.side_effect = finish_and_remove
+                app.DOWNLOAD_ACTIVE = 1
+                app._set_dl(download_id, status='queued')
+                app._run_download_job(download_id, token)
+                path = Path(root) / 'Migu' / 'Finished - Artist.mp3'
+
+                self.assertTrue(path.exists())
+                self.assertEqual(path.read_bytes(), b'abc')
+                self.assertNotIn(download_id, app.DOWNLOADS)
+        finally:
+            app.DOWNLOAD_ACTIVE = old_active
+            app.REGISTRY._tracks.pop(token, None)
+            app.DOWNLOADS.pop(download_id, None)
+            app.DOWNLOAD_CANCELLED.discard(download_id)
+
+    def test_cache_rejects_truncated_stream_and_distinguishes_versions(self):
+        first = {
+            'song_info': SimpleNamespace(
+                download_url='https://example.test/a.mp3',
+                identifier='ver-1', song_name='Same', singers='Artist', album='Album',
+                ext='mp3', duration='3:00', bitrate='128', file_size='', file_size_bytes=0,
+            ),
+            'source': 'MiguMusicClient', 'headers': {}, 'cookies': {},
+        }
+        second = {
+            'song_info': SimpleNamespace(
+                download_url='https://example.test/b.mp3',
+                identifier='ver-2', song_name='Same', singers='Artist', album='Album',
+                ext='mp3', duration='4:00', bitrate='320', file_size='', file_size_bytes=0,
+            ),
+            'source': 'MiguMusicClient', 'headers': {}, 'cookies': {},
+        }
+        self.assertNotEqual(app._cache_key(first), app._cache_key(second))
+
+        upstream = mock.MagicMock()
+        upstream.__enter__.return_value = upstream
+        upstream.headers = {'Content-Length': '10'}
+        upstream.iter_content.return_value = [b'abc']
+        with tempfile.TemporaryDirectory() as cache_dir, \
+                mock.patch.object(app, 'CACHE_DIR', cache_dir), \
+                mock.patch.object(app.requests, 'get', return_value=upstream):
+            path = app._cache_path(first)
+            app._cache_audio(first, path, 1024)
+            self.assertFalse(Path(path).exists())
+            self.assertFalse(list(Path(cache_dir).iterdir()))
+
+    def test_cover_proxy_blocks_non_image_and_oversized_responses(self):
+        token = 'cover-security-test'
+        app.REGISTRY._tracks[token] = {
+            'song_info': SimpleNamespace(cover_url='https://example.test/cover'),
+            'source': 'MiguMusicClient', 'headers': {}, 'cookies': {},
+        }
+        try:
+            client = app.app.test_client()
+            html_resp = mock.MagicMock()
+            html_resp.__enter__.return_value = html_resp
+            html_resp.status_code = 200
+            html_resp.headers = {'Content-Type': 'text/html; charset=utf-8'}
+            html_resp.iter_content.return_value = [b'<script>alert(1)</script>']
+            with mock.patch.object(app.requests, 'get', return_value=html_resp):
+                self.assertEqual(client.get(f'/api/cover/{token}').status_code, 404)
+
+            svg_resp = mock.MagicMock()
+            svg_resp.__enter__.return_value = svg_resp
+            svg_resp.status_code = 200
+            svg_resp.headers = {'Content-Type': 'image/svg+xml'}
+            svg_resp.iter_content.return_value = [b'<svg/>']
+            with mock.patch.object(app.requests, 'get', return_value=svg_resp):
+                self.assertEqual(client.get(f'/api/cover/{token}').status_code, 404)
+
+            big_resp = mock.MagicMock()
+            big_resp.__enter__.return_value = big_resp
+            big_resp.status_code = 200
+            big_resp.headers = {'Content-Type': 'image/png'}
+            big_resp.iter_content.return_value = [b'x' * (app.MAX_COVER_BYTES + 1)]
+            with mock.patch.object(app.requests, 'get', return_value=big_resp):
+                self.assertEqual(client.get(f'/api/cover/{token}').status_code, 502)
+
+            ok_resp = mock.MagicMock()
+            ok_resp.__enter__.return_value = ok_resp
+            ok_resp.status_code = 200
+            ok_resp.headers = {'Content-Type': 'image/jpeg; charset=binary'}
+            ok_resp.iter_content.return_value = [b'\xff\xd8\xff']
+            with mock.patch.object(app.requests, 'get', return_value=ok_resp) as mocked_get:
+                resp = client.get(f'/api/cover/{token}')
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.headers.get('Content-Type'), 'image/jpeg')
+                self.assertEqual(resp.headers.get('X-Content-Type-Options'), 'nosniff')
+                self.assertTrue(mocked_get.call_args.kwargs.get('stream'))
+        finally:
+            app.REGISTRY._tracks.pop(token, None)
+
+    def test_mutating_endpoints_reject_cross_origin_requests(self):
+        client = app.app.test_client()
+        self.assertEqual(
+            client.post('/api/download/concurrency', json={'concurrency': 2},
+                        headers={'Origin': 'https://evil.example'}).status_code,
+            403,
+        )
+        self.assertEqual(
+            client.post('/api/download/concurrency', json={'concurrency': 2},
+                        headers={'Sec-Fetch-Site': 'cross-site'}).status_code,
+            403,
+        )
+        self.assertEqual(
+            client.post('/api/download/concurrency', json={'concurrency': 2},
+                        headers={'Origin': 'http://localhost', 'Sec-Fetch-Site': 'same-origin'}).status_code,
+            200,
+        )
+
+    def test_multiplexed_downloads_progress_streams_updates_and_closes_when_idle(self):
+        with mock.patch.object(app, 'DOWNLOADS', {
+            'a': {'name': 'One', 'status': 'done', 'downloaded': 10, 'total': 10},
+            'b': {'name': 'Two', 'status': 'error', 'message': 'boom'},
+        }):
+            body = app.app.test_client().get('/api/downloads/progress').get_data(as_text=True)
+        self.assertIn('"download_id": "a"', body)
+        self.assertIn('"download_id": "b"', body)
+        self.assertIn('event: idle', body)
+
+    def test_shutdown_downloads_stops_active_workers_and_keeps_interrupted_receipts(self):
+        started = threading.Event()
+        cleaned_up = threading.Event()
+        download_id = 'abcdef0123456789'
+
+        def fake_run(ident, token):
+            app._set_dl(ident, status='converting', name='Active Song', format='mp3')
+            started.set()
+            try:
+                while True:
+                    app._check_download_cancelled(ident)
+                    time.sleep(0.02)
+            finally:
+                cleaned_up.set()
+
+        with tempfile.TemporaryDirectory() as root, \
+                mock.patch.object(app, 'DOWNLOADS', {}), \
+                mock.patch.object(app, 'DOWNLOAD_CANCELLED', set()), \
+                mock.patch.object(app, 'DOWNLOAD_INTERRUPTED', set()), \
+                mock.patch.object(app, 'DOWNLOAD_THREADS', set()), \
+                mock.patch.object(app, 'DOWNLOAD_ACTIVE', 0), \
+                mock.patch.object(app, 'DOWNLOAD_HISTORY', app.DownloadHistory(Path(root) / 'downloads.json')), \
+                mock.patch.object(app, 'run_download', side_effect=fake_run):
+            app._enqueue_download(download_id, 'tok')
+            self.assertTrue(started.wait(timeout=2))
+            app.shutdown_downloads(timeout=2.0)
+            self.assertTrue(cleaned_up.is_set())
+            self.assertEqual(app._get_dl(download_id)['status'], 'interrupted')
+            restored = app.DownloadHistory(Path(root) / 'downloads.json').load()
+            self.assertIn(download_id, restored)
+            self.assertEqual(restored[download_id]['status'], 'interrupted')
 
 
 if __name__ == '__main__':
