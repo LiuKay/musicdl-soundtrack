@@ -1223,3 +1223,83 @@ test('mobile overlays sit above mini-player, lyrics scroll is positioned, and da
   assert.match(css, /\.lyrics-panel\s*\{\s*z-index:\s*14;\s*\}/);
   assert.match(css, /\.dl-drawer,\s*\.queue-panel,\s*\.cache-panel\s*\{\s*z-index:\s*15;\s*\}/);
 });
+
+test('saveSession preserves current track window and resume position for playlists over 200 tracks', () => {
+  let written = null;
+  const tracks = new Map();
+  const activeQueue = [];
+  for (let i = 0; i < 320; i++) {
+    const token = `tok-${i}`;
+    tracks.set(token, { song_name: `Song ${i}`, identity: String(i) });
+    activeQueue.push(token);
+  }
+  const statusEl = element();
+  helper('saveSession', {
+    sessionReady: true, activeQueue, tracks, currentToken: 'tok-260', shuffleOrder: [],
+    shuffleEnabled: false, repeatMode: 'off', searchHistory: [], preferredSources: ['MiguMusicClient'],
+    rememberPosition: { checked: true }, pendingResume: null, audio: { currentTime: 42 },
+    SessionState: { write: payload => { written = payload; return true; } },
+    $: () => statusEl
+  })();
+  assert.equal(written.items.length, 200);
+  assert.ok(written.current >= 0 && written.current < 200);
+  assert.equal(written.items[written.current].identity, '260');
+  assert.equal(written.position, 42);
+  assert.match(statusEl.textContent, /当前曲目附近 200 首/);
+});
+
+test('updateDownloadCurrent detects already-downloaded tracks via local library identity', () => {
+  const dlBtn = element(), stageBtn = element(), readyIcon = element(), doneIcon = element();
+  dlBtn.querySelector = sel => sel === '.ic-dl-ready' ? readyIcon : doneIcon;
+  const tracks = new Map([
+    ['fav-1', { song_name: '夜航', identity: 'id-abc', pendingResolution: false }],
+    ['local-1', { song_name: '夜航', identity: 'id-abc', local: true }]
+  ]);
+  helper('updateDownloadCurrent', {
+    $: id => id === '#downloadCurrent' ? dlBtn : id === '#stageDownloadBtn' ? stageBtn : null,
+    tracks, currentToken: 'fav-1', downloadedSearchTokens: new Set(), libraryQueue: ['local-1']
+  })();
+  assert.equal(dlBtn.classList.contains('is-downloaded'), true);
+  assert.match(stageBtn.textContent, /已在本地音乐/);
+});
+
+test('shortcuts stay in library/favorites on Cmd+K or / and ignore search keys while a panel is open', () => {
+  const switched = [];
+  let focused = 0, played = 0;
+  const searchInput = { focus() { focused++; }, select() {} };
+  const target = { closest: () => null };
+  const run = (view, panelOpen, event) => helper('handleShortcuts', {
+    document: { body: { dataset: { view } }, querySelector: () => panelOpen ? {} : null, querySelectorAll: () => [] },
+    visibleSearchTokens: ['tok-1'], focusedResultToken: 'tok-1', searchRows: new Map(),
+    setView: v => switched.push(v), $: () => searchInput, play: () => played++, closeTrackMenu() {}, setPanel() {}
+  })({ target, preventDefault() {}, ...event });
+  run('favorites', false, { key: 'k', metaKey: true });
+  run('library', false, { key: '/' });
+  assert.deepEqual(switched, []);
+  assert.equal(focused, 2);
+  run('settings', false, { key: '/' });
+  assert.deepEqual(switched, ['search']);
+  run('search', true, { key: 'Enter' });
+  assert.equal(played, 0);
+});
+
+test('openTrackMenu disables playlist action for tracks without identity and hides download for local tracks', () => {
+  const favBtn = element(), plBtn = element(), dlBtn = element(), resBtn = element(), playBtn = element();
+  const menu = {
+    ...element(), hidden: true, offsetWidth: 180, offsetHeight: 200,
+    querySelector: sel => sel.includes('favorite') ? favBtn : sel.includes('playlist') ? plBtn
+      : sel.includes('download') ? dlBtn : sel.includes('research') ? resBtn : playBtn,
+    querySelectorAll: () => [playBtn, dlBtn, favBtn, plBtn]
+  };
+  const tracks = new Map([['loc', { song_name: 'Local', singers: 'Artist', local: true }]]);
+  const nodes = { '#trackMenu': menu, '#trackMenuTitle': element(), '#trackMenuSources': { replaceChildren() {}, hidden: false } };
+  helper('openTrackMenu', {
+    tracks, $: id => nodes[id], innerWidth: 1000, innerHeight: 800,
+    FavoritesState: { read: () => ({ items: [], error: '' }), key: () => '' },
+    PlaylistState: { read: () => ({ lists: [], error: '' }) },
+    menuToken: null, menuOpener: null
+  })('loc', { clientX: 10, clientY: 10 }, element());
+  assert.equal(favBtn.disabled, true);
+  assert.equal(plBtn.disabled, true);
+  assert.equal(dlBtn.hidden, true);
+});

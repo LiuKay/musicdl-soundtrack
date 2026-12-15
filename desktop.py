@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 import webview
-from werkzeug.serving import make_server
+from werkzeug.serving import BaseWSGIServer, make_server
 
 
 DEFAULT_DOWNLOAD_DIR = Path.home() / 'Downloads' / 'Soundtrack'
@@ -115,6 +115,30 @@ def _update_close_confirmation(window, app_module):
         )
 
 
+PORT_CONFLICT_MESSAGE = (
+    '声轨已在运行，或本机端口 42001 已被其他程序占用。\n\n'
+    '请先切换到已打开的声轨窗口，或关闭占用 42001 端口的程序后再试。'
+)
+
+
+def _notify_port_conflict():
+    print(PORT_CONFLICT_MESSAGE, file=sys.stderr)
+    if not getattr(sys, 'frozen', False):
+        return
+    try:
+        if sys.platform == 'darwin':
+            subprocess.run(
+                ['osascript', '-e',
+                 'display alert "无法启动声轨" message "声轨已在运行，或本机端口 42001 已被占用。请切换到已有窗口或关闭占用端口的程序后重试。" as warning'],
+                timeout=10, check=False,
+            )
+        elif os.name == 'nt':
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, PORT_CONFLICT_MESSAGE, '无法启动声轨', 0x30)
+    except Exception:
+        pass
+
+
 def main():
     os.environ.setdefault(
         'SOUNDTRACK_DOWNLOAD_DIR',
@@ -132,7 +156,13 @@ def main():
 
     # A stable origin keeps browser preferences across launches. Bind before
     # opening the window: an occupied port must not open another local app.
-    server = make_server('127.0.0.1', 42001, app_module.app, threaded=True)
+    if os.name == 'nt':
+        BaseWSGIServer.allow_reuse_address = False
+    try:
+        server = make_server('127.0.0.1', 42001, app_module.app, threaded=True)
+    except (OSError, SystemExit):
+        _notify_port_conflict()
+        raise
     app_module.initialize_download_history(SETTINGS_DIR / 'downloads.json')
     threading.Thread(target=server.serve_forever, daemon=True).start()
     window = webview.create_window(

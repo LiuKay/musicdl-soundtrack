@@ -158,6 +158,13 @@ const PlaylistState = (() => {
       state.lists = state.lists.filter(entry => entry !== list);
     } else if (action === 'remove') {
       list.items = list.items.filter(item => key(item) !== key(candidates[0]));
+    } else if (action === 'move') {
+      const [target, delta] = candidates;
+      const index = list.items.findIndex(item => key(item) === key(target));
+      const next = index + (delta === -1 ? -1 : delta === 1 ? 1 : 0);
+      if (index < 0 || next < 0 || next >= list.items.length || next === index) return { ...state, id: list.id, moved: 0 };
+      const [moved] = list.items.splice(index, 1);
+      list.items.splice(next, 0, moved);
     } else {
       return { error: '未知的歌单操作。' };
     }
@@ -177,5 +184,65 @@ const PlaylistState = (() => {
     }
     return [...unique.values()];
   }
-  return { storageKey, read, change, combined };
+  function exportBackup() {
+    const favorites = FavoritesState.read();
+    if (favorites.error) return { error: favorites.error };
+    const playlists = read();
+    if (playlists.error) return { error: playlists.error };
+    return {
+      version: 1,
+      exported_at: new Date().toISOString(),
+      favorites: favorites.items,
+      playlists: playlists.lists.map(({ name, items }) => ({ name, items }))
+    };
+  }
+  function importBackup(raw) {
+    let data;
+    try {
+      data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } catch {
+      return { error: '备份文件不是有效的 JSON 格式。' };
+    }
+    if (!data || typeof data !== 'object' || data.version !== 1
+      || (data.favorites !== undefined && !Array.isArray(data.favorites))
+      || (data.playlists !== undefined && !Array.isArray(data.playlists))) {
+      return { error: '备份文件格式不受支持或已损坏。' };
+    }
+    const favCheck = FavoritesState.read();
+    if (favCheck.error) return { error: favCheck.error };
+    const plCheck = read();
+    if (plCheck.error) return { error: plCheck.error };
+    let favoritesAdded = 0, playlistsCreated = 0, playlistsUpdated = 0, tracksAdded = 0;
+    if (Array.isArray(data.favorites) && data.favorites.length) {
+      // Add oldest first so unshift preserves the exported newest-first order.
+      const res = FavoritesState.add([...data.favorites].reverse());
+      if (res.error) return { error: res.error };
+      favoritesAdded = res.added || 0;
+    }
+    if (Array.isArray(data.playlists)) {
+      for (const entry of data.playlists) {
+        if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string' || !Array.isArray(entry.items)) continue;
+        const name = entry.name.trim();
+        if (!validName(name)) continue;
+        const current = read();
+        if (current.error) return { error: current.error };
+        const existing = current.lists.find(list => list.name === name);
+        const validItems = entry.items.filter(item => Boolean(metadata(item)));
+        if (existing) {
+          if (!validItems.length) continue;
+          const res = change('add', existing.id, '', validItems);
+          if (res.error) return { error: res.error };
+          playlistsUpdated++;
+          tracksAdded += res.added || 0;
+        } else {
+          const res = change('create', '', name, validItems);
+          if (res.error) return { error: res.error };
+          playlistsCreated++;
+          tracksAdded += res.added || 0;
+        }
+      }
+    }
+    return { favoritesAdded, playlistsCreated, playlistsUpdated, tracksAdded, error: '' };
+  }
+  return { storageKey, read, change, combined, exportBackup, importBackup };
 })();

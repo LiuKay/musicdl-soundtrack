@@ -202,3 +202,45 @@ test('playlist creation falls back cleanly when crypto.randomUUID is unavailable
   assert.match(created2.id, /^[a-zA-Z0-9-]{1,100}$/);
   assert.equal(lists2.read().lists[0].name, 'Fallback No Crypto');
 });
+test('playlist move reorders tracks in place and ignores boundary moves', () => {
+  const store = storage(), lists = playlists(store);
+  const t1 = { ...track, identity: '1', song_name: 'One' };
+  const t2 = { ...track, identity: '2', song_name: 'Two' };
+  const t3 = { ...track, identity: '3', song_name: 'Three' };
+  const id = lists.change('create', '', 'Order', [t1, t2, t3]).id;
+  lists.change('move', id, '', [t1, -1]);
+  assert.deepEqual(Array.from(lists.read().lists[0].items.map(i => i.identity)), ['1', '2', '3']);
+  lists.change('move', id, '', [t3, -1]);
+  assert.deepEqual(Array.from(lists.read().lists[0].items.map(i => i.identity)), ['1', '3', '2']);
+  lists.change('move', id, '', [t1, 1]);
+  assert.deepEqual(Array.from(lists.read().lists[0].items.map(i => i.identity)), ['3', '1', '2']);
+});
+test('backup export and import merge favorites and playlists safely without leaking secrets', () => {
+  const values = new Map();
+  const store = { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) };
+  const ctx1 = vm.runInNewContext(source + '\n({ FavoritesState, PlaylistState })', {
+    localStorage: store, crypto: require('node:crypto')
+  });
+  const t2 = { ...track, identity: '2', song_name: 'Second', token: 'SECRET' };
+  ctx1.FavoritesState.add([track, t2]);
+  ctx1.PlaylistState.change('create', '', 'Road', [track, t2]);
+  const exported = ctx1.PlaylistState.exportBackup();
+  assert.equal(exported.version, 1);
+  assert.doesNotMatch(JSON.stringify(exported), /SECRET/);
+
+  const values2 = new Map();
+  const store2 = { getItem: k => values2.get(k) ?? null, setItem: (k, v) => values2.set(k, v) };
+  const ctx2 = vm.runInNewContext(source + '\n({ FavoritesState, PlaylistState })', {
+    localStorage: store2, crypto: require('node:crypto')
+  });
+  ctx2.PlaylistState.change('create', '', 'Road', [track]);
+  const res = ctx2.PlaylistState.importBackup(JSON.stringify(exported));
+  assert.equal(res.error, '');
+  assert.equal(res.favoritesAdded, 2);
+  assert.equal(res.playlistsUpdated, 1);
+  assert.equal(res.tracksAdded, 1);
+  assert.equal(ctx2.FavoritesState.read().items[0].identity, '2');
+  assert.deepEqual(Array.from(ctx2.PlaylistState.read().lists[0].items.map(i => i.identity)), ['live-lossless', '2']);
+  assert.ok(ctx2.PlaylistState.importBackup('{bad json').error);
+  assert.ok(ctx2.PlaylistState.importBackup('{"version":2}').error);
+});

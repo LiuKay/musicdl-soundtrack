@@ -35,6 +35,7 @@ from flask import (
 
 from musicdl import musicdl
 from musicdl.modules import SongInfoUtils
+from mutagen import File as MutagenFile
 from send2trash import send2trash
 import audio_formats
 from download_history import DownloadHistory
@@ -91,23 +92,25 @@ MAX_COVER_BYTES = 5 * 1024 * 1024
 class ClientManager:
     def __init__(self):
         self._lock = threading.Lock()
-        self._mc = None
+        self._clients = {}
 
-    def _build(self):
+    def _build(self, sources=None):
         # Frozen macOS apps can run from a read-only App Translocation volume.
         # Each musicdl client creates its workspace even before searching.
+        selected = list(sources) if sources is not None else list(SUPPORTED_SOURCES.keys())
         workspace = os.path.join(os.path.abspath(CACHE_DIR), 'musicdl')
         cfg = {s: {'search_size_per_source': SEARCH_SIZE_PER_SOURCE,
                    'disable_print': True, 'work_dir': os.path.join(workspace, s)}
-               for s in SUPPORTED_SOURCES}
-        return musicdl.MusicClient(music_sources=list(SUPPORTED_SOURCES.keys()),
+               for s in selected}
+        return musicdl.MusicClient(music_sources=selected,
                                    init_music_clients_cfg=cfg)
 
     def client(self, source):
         with self._lock:
-            if self._mc is None:
-                self._mc = self._build()
-        return self._mc.music_clients[source]
+            if source not in self._clients:
+                mc = self._build([source])
+                self._clients[source] = mc.music_clients[source]
+            return self._clients[source]
 
 
 MANAGER = ClientManager()
@@ -117,9 +120,25 @@ MANAGER = ClientManager()
 # in-memory registry: token -> resolved track (so play/download need no re-search)
 # ---------------------------------------------------------------------------
 class TrackRegistry:
+    MAX_TRACKS = 2000
+
     def __init__(self):
         self._lock = threading.Lock()
         self._tracks = {}
+
+    def _evict_locked(self):
+        if len(self._tracks) <= self.MAX_TRACKS:
+            return
+        with DL_LOCK:
+            pinned = {
+                rec.get('token') for rec in DOWNLOADS.values()
+                if rec.get('status') not in DOWNLOAD_TERMINAL and rec.get('token')
+            }
+        for key in list(self._tracks.keys()):
+            if len(self._tracks) <= self.MAX_TRACKS:
+                break
+            if key not in pinned:
+                self._tracks.pop(key, None)
 
     def add(self, song_info, source):
         token = uuid.uuid4().hex[:16]
@@ -135,22 +154,29 @@ class TrackRegistry:
                 'headers': headers,
                 'cookies': cookies,
             }
+            self._evict_locked()
         return token
 
     def get(self, token):
         with self._lock:
-            return self._tracks.get(token)
+            entry = self._tracks.get(token)
+            if entry is not None:
+                # Refresh recency so actively played/queued tracks stay retained.
+                self._tracks[token] = self._tracks.pop(token)
+            return entry
 
     def add_local(self, entry):
         token = uuid.uuid4().hex[:16]
         with self._lock:
             self._tracks[token] = entry
+            self._evict_locked()
         return token
 
 
 REGISTRY = TrackRegistry()
 
 CACHE_JOBS = set()
+CACHE_READS = {}
 CACHE_LOCK = threading.Lock()
 
 
@@ -210,7 +236,8 @@ def _cache_files():
             except FileNotFoundError:
                 continue
             files.append((entry.path, info.st_size, info.st_mtime,
-                          bool(match[2]), match[1] in CACHE_JOBS))
+                          bool(match[2]),
+                          match[1] in CACHE_JOBS or CACHE_READS.get(match[1], 0) > 0))
     return files
 
 
@@ -386,13 +413,17 @@ def search_stream(keyword, sources):
     out = queue.Queue()
     seen_identifiers = set()
     seen_lock = threading.Lock()
+    stop = threading.Event()
     active = {'n': 0}
 
     def emit(event, data):
-        out.put(f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n')
+        if not stop.is_set():
+            out.put(f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n')
 
     def run_source(source):
         try:
+            if stop.is_set():
+                return
             try:
                 client = MANAGER.client(source)
             except Exception:
@@ -405,6 +436,8 @@ def search_stream(keyword, sources):
                 search_urls = client._constructsearchurls(keyword=keyword, rule={}, request_overrides={})
             except Exception as err:
                 emit('source_error', {'source': source, 'message': str(err)})
+                return
+            if stop.is_set():
                 return
             buckets = [[] for _ in search_urls]
             errors = []
@@ -421,15 +454,17 @@ def search_stream(keyword, sources):
             deadline = time.time() + PER_SOURCE_TIMEOUT
             cursors = [0] * len(buckets)
             count = 0
-            while True:
-                drained = _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit)
+            while not stop.is_set():
+                drained = _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit, stop)
                 count += drained
                 alive = any(t.is_alive() for t in threads)
                 if not alive or time.time() > deadline:
                     break
-                time.sleep(0.12)
+                stop.wait(0.12)
+            if stop.is_set():
+                return
             # final flush of anything that landed at the very end
-            count += _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit)
+            count += _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit, stop)
             timed_out = any(t.is_alive() for t in threads)
             emit('source_done', {'source': source, 'count': count,
                                  'timed_out': timed_out, 'error_count': len(errors)})
@@ -453,14 +488,17 @@ def search_stream(keyword, sources):
         threading.Thread(target=run_source, args=(source,), daemon=True).start()
 
     total = 0
-    while True:
-        msg = out.get()
-        if msg is None:
-            break
-        if msg.startswith('event: result'):
-            total += 1
-        yield msg
-    yield f'event: done\ndata: {{"count": {total}}}\n\n'
+    try:
+        while True:
+            msg = out.get()
+            if msg is None:
+                break
+            if msg.startswith('event: result'):
+                total += 1
+            yield msg
+        yield f'event: done\ndata: {{"count": {total}}}\n\n'
+    finally:
+        stop.set()
 
 
 def _safe_search(client, keyword, url, bucket, progress, errors=None):
@@ -472,16 +510,29 @@ def _safe_search(client, keyword, url, bucket, progress, errors=None):
             errors.append(True)
 
 
-def _drain(buckets, cursors, source, seen, lock, emit):
+def _drain(buckets, cursors, source, seen, lock, emit, stop=None):
     '''Emit every newly-appeared track; dedup identifiers within each source.'''
     emitted = 0
     for i, bucket in enumerate(buckets):
         while cursors[i] < len(bucket):
+            if stop is not None and stop.is_set():
+                return emitted
             song_info = bucket[cursors[i]]
             cursors[i] += 1
             try:
-                ident = str(getattr(song_info, 'identifier', None))
-                dedup_key = (source, ident)
+                raw_ident = getattr(song_info, 'identifier', None)
+                ident_str = str(raw_ident).strip() if raw_ident is not None else ''
+                if ident_str.lower() in ('', 'none', 'null'):
+                    dedup_key = (
+                        source, None,
+                        str(getattr(song_info, 'song_name', '') or ''),
+                        str(getattr(song_info, 'singers', '') or ''),
+                        str(getattr(song_info, 'album', '') or ''),
+                        str(getattr(song_info, 'ext', '') or ''),
+                        str(getattr(song_info, 'download_url', '') or ''),
+                    )
+                else:
+                    dedup_key = (source, ident_str)
                 with lock:
                     if dedup_key in seen:
                         continue
@@ -554,26 +605,82 @@ def _local_audio_path(relative):
     return str(path)
 
 
+def _read_embedded_metadata(path):
+    try:
+        audio = MutagenFile(path, easy=True)
+    except Exception:
+        return {}
+    if not audio:
+        return {}
+    result = {}
+    for src_key, dst_key in (('title', 'song_name'), ('artist', 'singers'), ('album', 'album')):
+        values = audio.get(src_key)
+        if values:
+            text = ', '.join(str(v).strip() for v in values if str(v).strip())
+            if text:
+                result[dst_key] = text[:500]
+    length = getattr(getattr(audio, 'info', None), 'length', 0) or 0
+    if isinstance(length, (int, float)) and length > 0:
+        seconds = int(length)
+        result['duration'] = f'{seconds // 60}:{seconds % 60:02d}'
+    return result
+
+
+def _extract_embedded_cover(path):
+    try:
+        audio = MutagenFile(path)
+    except Exception:
+        return None
+    if not audio:
+        return None
+    pictures = getattr(audio, 'pictures', None) or []
+    for pic in pictures:
+        mime = str(getattr(pic, 'mime', '') or '').split(';', 1)[0].strip().lower()
+        data = getattr(pic, 'data', b'')
+        if mime in COVER_MIME_TYPES and isinstance(data, (bytes, bytearray)) and 0 < len(data) <= MAX_COVER_BYTES:
+            return bytes(data), mime
+    tags = getattr(audio, 'tags', None)
+    if tags is not None:
+        for key in list(tags.keys()):
+            if str(key).startswith('APIC'):
+                frame = tags.get(key)
+                mime = str(getattr(frame, 'mime', '') or '').split(';', 1)[0].strip().lower()
+                data = getattr(frame, 'data', b'')
+                if mime in COVER_MIME_TYPES and isinstance(data, (bytes, bytearray)) and 0 < len(data) <= MAX_COVER_BYTES:
+                    return bytes(data), mime
+        covr = tags.get('covr')
+        if covr:
+            raw = bytes(covr[0])
+            if 0 < len(raw) <= MAX_COVER_BYTES:
+                mime = 'image/png' if raw.startswith(b'\x89PNG') else 'image/jpeg'
+                return raw, mime
+    return None
+
+
 def _local_entry(relative):
     path = _local_audio_path(relative)
     metadata = _read_download_metadata(path)
+    embedded = _read_embedded_metadata(path) if not metadata else {}
     stat = os.stat(path)
     name, separator, singers = Path(path).stem.rpartition(' - ')
     identity = metadata.get('identity') or hashlib.sha256(
         f'local\0{path}\0{stat.st_size}\0{stat.st_mtime_ns}'.encode(),
     ).hexdigest()
     song = SimpleNamespace(
-        song_name=metadata.get('song_name') or (name if separator else Path(path).stem),
-        singers=metadata.get('singers') or (singers if separator else ''),
-        album=metadata.get('album', ''), duration=metadata.get('duration', ''),
+        song_name=metadata.get('song_name') or embedded.get('song_name') or (name if separator else Path(path).stem),
+        singers=metadata.get('singers') or embedded.get('singers') or (singers if separator else ''),
+        album=metadata.get('album') or embedded.get('album', ''),
+        duration=metadata.get('duration') or embedded.get('duration', ''),
         ext=Path(path).suffix.lstrip('.').lower(), file_size_bytes=stat.st_size,
         lyric=_read_download_lyric(path), cover_url='',
     )
+    local_cover = _existing_download_cover(path, metadata)
     return {'song_info': song, 'source': metadata.get('source', 'Local'),
             'headers': {}, 'cookies': {}, 'identity': identity,
             'local_relative': relative, 'local_size': stat.st_size,
             'local_mtime_ns': stat.st_mtime_ns,
-            'local_cover': _existing_download_cover(path, metadata)}
+            'local_cover': local_cover,
+            'embedded_cover': None if local_cover else _extract_embedded_cover(path)}
 
 
 def _download_plan_item(token, entry, target, library):
@@ -612,7 +719,7 @@ def _download_plan_item(token, entry, target, library):
 def _submit_download(token, entry, target, duplicate=False, organization=None):
     # Serialize check + reservation so concurrent clicks/tabs cannot enqueue twins.
     with DOWNLOAD_REQUEST_LOCK:
-        item = _download_plan_item(token, entry, target, _library_tracks())
+        item = _download_plan_item(token, entry, target, _library_tracks(include_lyrics=False))
         if item['status'] == 'active':
             return {'download_id': item['download_id'], 'reused': True}, 200
         if item['status'] == 'existing' and not duplicate:
@@ -709,6 +816,21 @@ def _save_download_metadata(path, entry):
                 metadata['cover_mime'] = next(mime for mime, ext in COVER_MIME_SUFFIXES.items() if ext == suffix)
             except OSError:
                 pass
+    elif entry.get('embedded_cover'):
+        cover_bytes, cover_mime = entry['embedded_cover']
+        if cover_mime in COVER_MIME_TYPES:
+            cover_path = path + '.soundtrack.cover' + COVER_MIME_SUFFIXES[cover_mime]
+            cover_tmp = cover_path + '.part'
+            try:
+                with open(cover_tmp, 'wb') as fp:
+                    fp.write(cover_bytes)
+                os.replace(cover_tmp, cover_path)
+                metadata['cover_mime'] = cover_mime
+            except OSError:
+                try:
+                    os.remove(cover_tmp)
+                except OSError:
+                    pass
     cover_url = getattr(song, 'cover_url', None)
     if isinstance(cover_url, str) and cover_url.startswith('http'):
         cover_tmp = None
@@ -911,16 +1033,26 @@ def run_download(download_id, token):
         return
 
     cached_total = None
+    cache_key = None
     try:
         cached = _cache_path(entry)
         with CACHE_LOCK:
-            if os.path.isfile(cached):
+            if os.path.isfile(cached) and not os.path.islink(cached):
                 cached_total = os.path.getsize(cached)
-                _set_dl(download_id, status='downloading', total=cached_total, downloaded=0,
-                        name=fname, path=path)
-                shutil.copy2(cached, tmp)
-                _check_download_cancelled(download_id)
+                cache_key = _cache_key(entry)
+                CACHE_READS[cache_key] = CACHE_READS.get(cache_key, 0) + 1
+        if cached_total is not None:
+            _set_dl(download_id, status='downloading', total=cached_total, downloaded=0,
+                    name=fname, path=path)
+            with open(cached, 'rb') as src, open(tmp, 'wb') as dst:
+                while chunk := src.read(256 * 1024):
+                    _check_download_cancelled(download_id)
+                    dst.write(chunk)
+            _check_download_cancelled(download_id)
+            try:
                 os.utime(cached)
+            except OSError:
+                pass
     except InterruptedError:
         raise
     except OSError:
@@ -929,6 +1061,14 @@ def run_download(download_id, token):
             os.remove(tmp)
         except OSError:
             pass
+    finally:
+        if cache_key is not None:
+            with CACHE_LOCK:
+                remaining = CACHE_READS.get(cache_key, 0) - 1
+                if remaining > 0:
+                    CACHE_READS[cache_key] = remaining
+                else:
+                    CACHE_READS.pop(cache_key, None)
     if cached_total is not None:
         try:
             _finish_download(download_id, entry, tmp, path)
@@ -1225,7 +1365,7 @@ def _set_download_concurrency(value):
     return value
 
 
-def _library_tracks():
+def _library_tracks(include_lyrics=True):
     root = os.path.abspath(DOWNLOAD_DIR)
     tracks = []
     if not os.path.isdir(root):
@@ -1251,13 +1391,14 @@ def _library_tracks():
                 song_name, singers = stem, ''
             source = relative.split('/', 1)[0] if '/' in relative else ''
             metadata = _read_download_metadata(path)
+            embedded = _read_embedded_metadata(path) if not metadata else {}
             tracks.append({
                 'token': 'local-' + hashlib.sha256(relative.encode()).hexdigest()[:16],
-                'song_name': _display_text(metadata.get('song_name'), song_name),
-                'singers': _display_text(metadata.get('singers'), singers),
-                'album': _display_text(metadata.get('album')),
-                'duration': _display_text(metadata.get('duration')),
-                'lyric': _read_download_lyric(path) or metadata.get('lyric', ''),
+                'song_name': _display_text(metadata.get('song_name') or embedded.get('song_name'), song_name),
+                'singers': _display_text(metadata.get('singers') or embedded.get('singers'), singers),
+                'album': _display_text(metadata.get('album') or embedded.get('album')),
+                'duration': _display_text(metadata.get('duration') or embedded.get('duration')),
+                'lyric': (_read_download_lyric(path) or metadata.get('lyric', '')) if include_lyrics else '',
                 'source': source,
                 'source_label': _source_label(metadata.get('source') or source),
                 'ext': ext,
@@ -1551,7 +1692,7 @@ def api_download_plan():
     if (not isinstance(tokens, list) or not 1 <= len(tokens) <= 200
             or not all(isinstance(token, str) and token for token in tokens)):
         return jsonify({'error': '请选择 1–200 首歌曲'}), 400
-    library = _library_tracks()
+    library = _library_tracks(include_lyrics=False)
     items = [_download_plan_item(token, REGISTRY.get(token), data['format'], library)
              for token in dict.fromkeys(tokens)]
     return jsonify({'items': items})

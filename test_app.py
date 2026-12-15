@@ -1049,6 +1049,72 @@ class SearchCompatibilityTest(unittest.TestCase):
             self.assertIn(download_id, restored)
             self.assertEqual(restored[download_id]['status'], 'interrupted')
 
+    def test_client_manager_initializes_sources_independently(self):
+        built = []
+
+        def fake_music_client(music_sources, init_music_clients_cfg):
+            built.append(list(music_sources))
+            if 'SpotifyMusicClient' in music_sources:
+                raise RuntimeError('broken unused source')
+            return SimpleNamespace(music_clients={s: f'client:{s}' for s in music_sources})
+
+        mgr = app.ClientManager()
+        with mock.patch.object(app.musicdl, 'MusicClient', side_effect=fake_music_client):
+            self.assertEqual(mgr.client('MiguMusicClient'), 'client:MiguMusicClient')
+            with self.assertRaises(RuntimeError):
+                mgr.client('SpotifyMusicClient')
+            self.assertEqual(mgr.client('MiguMusicClient'), 'client:MiguMusicClient')
+        self.assertEqual(built, [['MiguMusicClient'], ['SpotifyMusicClient']])
+
+    def test_track_registry_bounds_capacity_and_pins_active_downloads(self):
+        registry = app.TrackRegistry()
+        registry.MAX_TRACKS = 3
+        with mock.patch.object(app, 'DOWNLOADS', {'dl1': {'token': 'pinned', 'status': 'downloading'}}):
+            with registry._lock:
+                registry._tracks['pinned'] = {'song_info': SimpleNamespace(song_name='Pinned')}
+            t1 = registry.add_local({'song_info': SimpleNamespace(song_name='1')})
+            t2 = registry.add_local({'song_info': SimpleNamespace(song_name='2')})
+            t3 = registry.add_local({'song_info': SimpleNamespace(song_name='3')})
+            self.assertIn('pinned', registry._tracks)
+            self.assertNotIn(t1, registry._tracks)
+            self.assertIn(t2, registry._tracks)
+            self.assertIn(t3, registry._tracks)
+
+    def test_drain_does_not_drop_distinct_tracks_with_missing_identifier(self):
+        buckets = [[
+            SimpleNamespace(source='MiguMusicClient', identifier=None, song_name='Song A', singers='A', album='', ext='mp3',
+                            download_url='https://example.test/a.mp3', file_size='1 MB', duration='3:00',
+                            cover_url='', lyric=''),
+            SimpleNamespace(source='MiguMusicClient', identifier=None, song_name='Song B', singers='B', album='', ext='mp3',
+                            download_url='https://example.test/b.mp3', file_size='2 MB', duration='4:00',
+                            cover_url='', lyric=''),
+        ]]
+        emitted = []
+        with mock.patch.object(app.REGISTRY, 'add', side_effect=['t1', 't2']):
+            count = app._drain(buckets, [0], 'MiguMusicClient', set(), threading.Lock(),
+                               lambda ev, data: emitted.append((ev, data)))
+        self.assertEqual(count, 2)
+        self.assertEqual([d['song_name'] for _, d in emitted], ['Song A', 'Song B'])
+
+    def test_library_tracks_reads_embedded_tags_and_skips_lyrics_when_requested(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(app, 'DOWNLOAD_DIR', root):
+            audio = Path(root) / 'plain.mp3'
+            audio.write_bytes(b'ID3')
+            lrc = Path(root) / 'plain.lrc'
+            lrc.write_text('[00:01.00]Line', encoding='utf-8')
+            fake_audio = mock.MagicMock()
+            fake_audio.get.side_effect = lambda k: {'title': ['Embedded Title'], 'artist': ['Embedded Artist'], 'album': ['Embedded Album']}.get(k)
+            fake_audio.info = SimpleNamespace(length=185.4)
+            with mock.patch.object(app, 'MutagenFile', return_value=fake_audio):
+                full = app._library_tracks(include_lyrics=True)
+                light = app._library_tracks(include_lyrics=False)
+        self.assertEqual(full[0]['song_name'], 'Embedded Title')
+        self.assertEqual(full[0]['singers'], 'Embedded Artist')
+        self.assertEqual(full[0]['album'], 'Embedded Album')
+        self.assertEqual(full[0]['duration'], '3:05')
+        self.assertEqual(full[0]['lyric'], '[00:01.00]Line')
+        self.assertEqual(light[0]['lyric'], '')
+
 
 if __name__ == '__main__':
     unittest.main()
