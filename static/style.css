@@ -654,7 +654,7 @@ p { text-wrap: pretty; }
 .variant-row::after {
   content: '';
   position: absolute;
-  left: 56px;
+  left: 100px;
   top: 0;
   bottom: 0;
   border-left: 1.5px solid var(--line);
@@ -689,7 +689,7 @@ p { text-wrap: pretty; }
 .r-cover .ph { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 18px; }
 
 .eq { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; gap: 3px; background: rgb(0 0 0 / .48); }
-.row.playing .eq, #libraryView .library-item.playing .eq { display: flex; }
+.row.playing .eq, #libraryView .library-item.playing .eq, .favorite-item.playing .eq { display: flex; }
 .eq i { height: 14px; width: 2.5px; border-radius: 2px; background: #fff; animation: eq .95s ease-in-out infinite; }
 .eq i:nth-child(2) { animation-delay: .2s; }
 .eq i:nth-child(3) { animation-delay: .4s; }
@@ -1558,7 +1558,7 @@ kbd {
   .chip.on:hover { background-color: color-mix(in oklab, var(--accent) 18%, var(--canvas)); }
   .filter-pill:has(input:checked):hover { opacity: .9; }
   .row:hover, #libraryView .library-item:hover, .favorite-item:hover { background-color: var(--hover-bg); }
-  .row.playing:hover, #libraryView .library-item.playing:hover { background-color: var(--accent-soft); }
+  .row.playing:hover, #libraryView .library-item.playing:hover, .favorite-item.playing:hover { background-color: var(--accent-soft); }
 }
 
 /* Responsive Tablet Adjustments */
@@ -1567,6 +1567,7 @@ kbd {
   .topbar, .results-wrap { padding-inline: 20px; }
   .col-size, .r-size, .col-album, .r-album { display: none; }
   .results-head, .row { grid-template-columns: 36px 42px minmax(100px, 1fr) 54px 72px 136px; gap: 6px; }
+  .variant-row::after { left: 94px; }
   .stage-body { grid-template-columns: 220px minmax(0, 1fr); gap: 24px; padding: 20px 24px; }
   .vol-track { width: 64px; }
 }
@@ -1718,7 +1719,7 @@ kbd {
   .results-head { display: none; }
   .row { grid-template-columns: 34px minmax(0, 1fr) 132px; padding: 4px 2px; gap: 4px; }
   .r-cover { display: none; }
-  .variant-row::after { left: 44px; }
+  .variant-row::after { left: 36px; }
   .r-title:has(.version-toggle) { display: block; }
   .version-toggle { margin-top: 5px; }
 

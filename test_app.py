@@ -1115,6 +1115,37 @@ class SearchCompatibilityTest(unittest.TestCase):
         self.assertEqual(full[0]['lyric'], '[00:01.00]Line')
         self.assertEqual(light[0]['lyric'], '')
 
+    def test_lyric_placeholders_are_cleaned_in_payload_and_endpoint(self):
+        token = 'lyric-null-test'
+        song = SimpleNamespace(
+            source='NeteaseMusicClient', identifier='1', song_name='Song', singers='Artist',
+            album='', ext='mp3', file_size='1 MB', duration='3:00', cover_url='', lyric='NULL',
+        )
+        app.REGISTRY._tracks[token] = {'song_info': song, 'source': 'NeteaseMusicClient', 'headers': {}, 'cookies': {}}
+        try:
+            payload = app._track_payload(song, token)
+            response = app.app.test_client().get(f'/api/lyric/{token}')
+        finally:
+            app.REGISTRY._tracks.pop(token, None)
+        self.assertFalse(payload['has_lyric'])
+        self.assertEqual(response.get_json(), {'lyric': ''})
+
+    def test_desktop_choose_download_dir_rejects_cache_overlap(self):
+        with tempfile.TemporaryDirectory() as root:
+            cache = Path(root) / 'cache'
+            cache.mkdir()
+            sub = cache / 'sub'
+            sub.mkdir()
+            fake_window = mock.MagicMock()
+            fake_window.create_file_dialog.return_value = [str(sub)]
+            api = desktop.DesktopApi(app)
+            with mock.patch.object(app, 'CACHE_DIR', str(cache)), \
+                    mock.patch.object(app, 'DOWNLOAD_DIR', root), \
+                    mock.patch.object(desktop.webview, 'windows', [fake_window]), \
+                    mock.patch.object(desktop, '_save_download_dir') as save_dir:
+                self.assertIsNone(api.choose_download_dir())
+                save_dir.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

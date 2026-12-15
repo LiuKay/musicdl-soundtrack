@@ -25,6 +25,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -36,6 +39,14 @@ jobs:
       - name: Build
         shell: pwsh
         run: .\build-windows.ps1 -SkipAudioBuild
+      - name: Regression tests
+        shell: pwsh
+        env:
+          SOUNDTRACK_FFMPEG: ${{ github.workspace }}\build\audio-tools\bin\ffmpeg.exe
+          SOUNDTRACK_FFPROBE: ${{ github.workspace }}\build\audio-tools\bin\ffprobe.exe
+        run: |
+          .venv\Scripts\python.exe -m unittest -v test_app.py test_audio_formats.py test_download_workflow.py test_task_recovery.py test_product.py
+          node --test test_ui.cjs test_session.cjs test_favorites.cjs test_product.cjs
       - name: Smoke test
         shell: pwsh
         run: |

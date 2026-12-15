@@ -195,8 +195,7 @@ try {
     <div class="library-bar">
       <p class="library-directory">目录：<span id="libraryDirectory">正在读取…</span></p>
       <div class="library-toolbar">
-        <label class="visually-hidden" for="librarySearch">查找本地音乐</label>
-        <input id="librarySearch" class="visually-hidden" type="search" tabindex="-1" autocomplete="off">
+        <input id="librarySearch" type="search" hidden aria-hidden="true" tabindex="-1" autocomplete="off">
         <label class="inline-control" for="libraryFormat">
           <span>格式</span>
           <select id="libraryFormat">
@@ -254,8 +253,7 @@ try {
         <input id="importPlaylistsInput" type="file" accept="application/json,.json" hidden>
       </div>
       <p class="library-directory">仅保存在当前浏览器或桌面应用中，不会自动下载。</p>
-      <label class="visually-hidden" for="favoritesSearch">查找收藏</label>
-      <input id="favoritesSearch" class="visually-hidden" type="search" tabindex="-1" autocomplete="off">
+      <input id="favoritesSearch" type="search" hidden aria-hidden="true" tabindex="-1" autocomplete="off">
     </div>
 
     <p class="library-error" id="favoritesError" role="status" hidden></p>
@@ -631,9 +629,17 @@ try {
   <p class="setting-note">在列表空白处使用歌曲快捷键。输入文字、操作按钮和调节滑块时保留原有键盘行为。</p>
 </dialog>
 
+<dialog class="format-dialog" id="downloadCancelDialog" aria-labelledby="downloadCancelTitle" aria-describedby="downloadCancelHelp">
+  <form method="dialog">
+    <div class="format-heading"><h2 id="downloadCancelTitle">取消这个任务？</h2></div>
+    <p class="format-help" id="downloadCancelHelp">未完成的下载或转换会立即停止，并清理临时文件。已完成的音乐不受影响。</p>
+    <div class="format-actions"><button value="keep" autofocus>继续下载</button><button class="format-confirm" value="cancel">确认取消</button></div>
+  </form>
+</dialog>
+
 <dialog id="playlistDialog" class="format-dialog" aria-labelledby="playlistDialogTitle">
   <form id="playlistForm">
-    <div class="format-heading"><h2 id="playlistDialogTitle"></h2></div>
+    <div class="format-heading"><h2 id="playlistDialogTitle"></h2><button type="button" id="playlistClose" aria-label="关闭歌单窗口">✕</button></div>
     <p class="format-track" id="playlistMessage"></p>
     <label class="playlist-field" id="playlistTargetLabel">目标歌单
       <select id="playlistTarget"></select>

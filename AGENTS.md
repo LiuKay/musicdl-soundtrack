@@ -8,7 +8,7 @@ This is a compact Flask application with a framework-free frontend:
 - `static/index.html`, `static/app.js`, and `static/style.css` contain the page markup, browser behavior, and visual theme.
 - `requirements.txt` declares Python dependencies.
 - `README.md` and `README.en.md` document usage in Chinese and English; keep them aligned when behavior changes.
-- `screenshot.png` shows the expected UI. Generated files under `downloads/` and local virtual environments are not source artifacts.
+- `docs/soundtrack.png` and `docs/playlists-desktop.png` show the current UI. Generated files under `downloads/`, `.runtime-home/`, and local virtual environments are not source artifacts.
 
 ## Build, Test, and Development Commands
 
@@ -28,7 +28,7 @@ Follow the existing style: four-space indentation and `snake_case` for Python fu
 
 ## Testing Guidelines
 
-Run `python -m unittest -v test_app.py` for the search compatibility check. There is no coverage threshold. Manually verify source toggles, incremental search results, playback, seeking, lyrics, downloads, and error states. Test the default Migu source and confirm browser console and Flask logs remain clean. Add focused standard-library tests for logic that works without live music services.
+Run `HOME="$PWD/.runtime-home" make test` (runs all 5 Python `unittest` modules and 4 Node `node --test` suites). There is no coverage threshold. Manually verify source toggles, incremental search results, playback, seeking, lyrics, playlists/favorites, downloads, dark mode, and error states. Test the default Migu source and confirm browser console and Flask logs remain clean. Add focused standard-library tests for logic that works without live music services.
 
 ## Commit & Pull Request Guidelines
 

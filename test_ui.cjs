@@ -1303,3 +1303,29 @@ test('openTrackMenu disables playlist action for tracks without identity and hid
   assert.equal(plBtn.disabled, true);
   assert.equal(dlBtn.hidden, true);
 });
+
+test('download cancel dialog requires explicit cancel action and resets prior consent', async () => {
+  const dialog = {
+    open: false, returnValue: 'cancel', listener: null,
+    addEventListener(name, fn) { if (name === 'close') this.listener = fn; },
+    showModal() { this.open = true; }
+  };
+  const ask = helper('confirmDownloadCancel', { $: () => dialog });
+  const keep = ask();
+  assert.equal(dialog.returnValue, '');
+  dialog.returnValue = 'keep'; dialog.open = false; dialog.listener();
+  assert.equal(await keep, false);
+  const cancel = ask();
+  dialog.returnValue = 'cancel'; dialog.open = false; dialog.listener();
+  assert.equal(await cancel, true);
+});
+
+test('variant tree connectors align across breakpoints and legacy hidden search inputs stay aria-hidden', () => {
+  const css = fs.readFileSync('static/style.css', 'utf8');
+  const html = fs.readFileSync('static/index.html', 'utf8');
+  assert.match(css, /\.variant-row::after\s*\{[^}]*left:\s*100px;/);
+  assert.match(css, /\.variant-row::after\s*\{\s*left:\s*94px;\s*\}/);
+  assert.match(css, /\.variant-row::after\s*\{\s*left:\s*36px;\s*\}/);
+  assert.match(html, /id="librarySearch"[^>]*hidden[^>]*aria-hidden="true"/);
+  assert.match(html, /id="favoritesSearch"[^>]*hidden[^>]*aria-hidden="true"/);
+});

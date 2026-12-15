@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Python dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt
+      - name: Syntax checks
+        run: |
+          .venv/bin/python -m py_compile app.py desktop.py audio_formats.py download_history.py releases.py version.py
+          for f in static/*.js; do node --check "$f"; done
+      - name: Regression tests
+        env:
+          HOME: ${{ github.workspace }}/.runtime-home
+        run: make test
