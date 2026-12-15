@@ -184,3 +184,21 @@ test('player favorite control reflects saved state and becomes unavailable after
   assert.equal(button.disabled, true);
   assert.equal(attrs.get('aria-pressed'), 'false');
 });
+test('playlist creation falls back cleanly when crypto.randomUUID is unavailable', () => {
+  const store1 = storage();
+  const lists1 = vm.runInNewContext(source + '\nPlaylistState', {
+    localStorage: store1,
+    crypto: { getRandomValues: buf => require('node:crypto').randomFillSync(buf) }
+  });
+  const created1 = lists1.change('create', '', 'Fallback Crypto', [track]);
+  assert.ok(!created1.error);
+  assert.match(created1.id, /^[a-zA-Z0-9-]{1,100}$/);
+  assert.equal(lists1.read().lists[0].name, 'Fallback Crypto');
+
+  const store2 = storage();
+  const lists2 = vm.runInNewContext(source + '\nPlaylistState', { localStorage: store2 });
+  const created2 = lists2.change('create', '', 'Fallback No Crypto', [track]);
+  assert.ok(!created2.error);
+  assert.match(created2.id, /^[a-zA-Z0-9-]{1,100}$/);
+  assert.equal(lists2.read().lists[0].name, 'Fallback No Crypto');
+});

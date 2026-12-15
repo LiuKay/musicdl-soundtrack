@@ -149,6 +149,7 @@ def main():
     try:
         webview.start(private_mode=False, storage_path=str(SETTINGS_DIR / 'webview'))
     finally:
+        app_module.shutdown_downloads()
         server.shutdown()
 
 

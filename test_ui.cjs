@@ -722,18 +722,43 @@ test('dialog keyboard input never triggers playback shortcuts', () => {
   });
 });
 
-test('download tracking keeps its duplicate guard through connection loss', () => {
-  let es;
+test('download tracking multiplexes batch tasks over one SSE stream and keeps duplicate guard through connection loss', () => {
+  const streams = [];
   let releases = 0;
-  const nodes = new Map();
-  const item = { ...element(), querySelector: id => { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); } };
-  helper('trackDownload', { EventSource: function() { es = this; this.addEventListener = () => {}; },
-    downloadTasks: new Map(), refreshTaskCounts() {}, scheduleDownloadMarkers() {},
-    fetch() {}, toast() {}, mb() {}, removeDlItem() {}, loadLibrary() {}
-  })('job', item, null, () => releases++);
-  es.onerror();
+  const tasks = new Map();
+  const makeItem = () => {
+    const nodes = new Map();
+    return { item: { ...element(), querySelector: id => { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); } }, nodes };
+  };
+  const ctx = vm.createContext({
+    downloadTasks: tasks, downloadStream: null, pendingDownloadRequests: 0,
+    updateLeaveWarning() {}, refreshTaskCounts() {}, scheduleDownloadMarkers() {},
+    fetch() {}, toast() {}, mb: value => String(value), removeDlItem() {}, loadLibrary() {},
+    $: () => ({ querySelector: () => null, prepend() {} }),
+    desktopReady: false,
+    EventSource: function(url) {
+      this.url = url; this.listeners = {}; this.closed = false;
+      this.addEventListener = (name, fn) => { this.listeners[name] = fn; };
+      this.close = () => { this.closed = true; };
+      streams.push(this);
+    }
+  });
+  for (const name of ['closeDownloadStream', 'syncDownloadStream', 'trackDownload']) {
+    vm.runInContext(source.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0], ctx);
+  }
+  const items = Array.from({ length: 8 }, () => makeItem());
+  items.forEach(({ item }, index) => ctx.trackDownload(`job-${index}`, item, null, () => releases++));
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, '/api/downloads/progress');
+  streams[0].onerror();
   assert.equal(releases, 0);
-  assert.match(nodes.get('.prog').textContent, /重连/);
+  assert.match(items[0].nodes.get('.prog').textContent, /重连/);
+  assert.match(items[7].nodes.get('.prog').textContent, /重连/);
+  for (let i = 0; i < 8; i++) {
+    streams[0].listeners.progress({ data: JSON.stringify({ download_id: `job-${i}`, status: 'done', format: 'mp3', downloaded: 100 }) });
+  }
+  assert.equal(releases, 8);
+  assert.equal(streams[0].closed, true);
 });
 
 test('an old download release cannot unlock a newer retry of the same track', async () => {
@@ -845,12 +870,20 @@ test('failure messages remain complete and expose retry', () => {
   const nodes = new Map();
   const item = { ...element(), querySelector: id => { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); } };
   const tasks = new Map();
-  helper('trackDownload', {
-    downloadTasks: tasks, refreshTaskCounts() {}, scheduleDownloadMarkers() {},
-    EventSource: function() { this.addEventListener = (_, fn) => { listener = fn; }; this.close = () => {}; }
-  })('failed', item);
+  const ctx = vm.createContext({
+    downloadTasks: tasks, downloadStream: null, pendingDownloadRequests: 0,
+    updateLeaveWarning() {}, refreshTaskCounts() {}, scheduleDownloadMarkers() {},
+    EventSource: function() {
+      this.addEventListener = (name, fn) => { if (name === 'progress') listener = fn; };
+      this.close = () => {};
+    }
+  });
+  for (const name of ['closeDownloadStream', 'syncDownloadStream', 'trackDownload']) {
+    vm.runInContext(source.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0], ctx);
+  }
+  ctx.trackDownload('failed', item);
   const message = '无法转换音频：请安装 FFmpeg 和 FFprobe，并在下载面板点击重新检测后再试一次';
-  listener({ data: JSON.stringify({ status: 'error', message }) });
+  listener({ data: JSON.stringify({ download_id: 'failed', status: 'error', message }) });
   assert.equal(nodes.get('.dl-error').textContent, '歌曲：' + message);
   assert.equal(nodes.get('.dl-retry').hidden, false);
 });
@@ -1117,4 +1150,76 @@ test('unified top search input switches context across views while preserving on
   sync('search');
   assert.equal(nodes['#searchInput'].value, '夜航');
   assert.equal(nodes['#searchBtn'].hidden, false);
+});
+
+test('favorite row highlights update on track switch and clear on stop', () => {
+  const favRow = element();
+  favRow.dataset.favoriteKey = '["remote","MiguMusicClient","id-1"]';
+  const searchRow = element();
+  searchRow.classList.add('playing');
+  const nodes = new Map();
+  const $ = id => { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); };
+  const document = {
+    querySelectorAll: selector => selector.includes('.favorite-item') && !selector.includes('.playing') ? [favRow] : [searchRow, favRow],
+    querySelector: () => null
+  };
+  const track = { song_name: 'Song', singers: 'Artist', source_id: 'MiguMusicClient', identity: 'id-1' };
+  helper('showNowPlaying', {
+    $, document, tracks: new Map([['tok', track]]), currentToken: 'tok', sources: [{ id: 'MiguMusicClient', label: '咪咕' }],
+    FavoritesState: { key: item => item === track ? favRow.dataset.favoriteKey : '' },
+    updateFavoriteCurrent() {}, updateDownloadCurrent() {}, applyStageAmbient() {}, mediaControls: { metadata() {} }
+  })('tok', track);
+  assert.equal(searchRow.classList.contains('playing'), false);
+  assert.equal(favRow.classList.contains('playing'), true);
+
+  helper('clearLocalPlayback', {
+    $, document, activeQueue: ['tok'], shuffleOrder: ['tok'], currentToken: 'tok', pendingResume: null,
+    cancelPlaybackRequest() {}, mediaControls: { clear() {} }, audio: { pause() {}, removeAttribute() {}, load() {} },
+    updateFavoriteCurrent() {}, updateDownloadCurrent() {}, applyStageAmbient() {}, syncPlayIcon() {}, showNoLyrics() {}, renderQueue() {}
+  })();
+  assert.equal(favRow.classList.contains('playing'), false);
+});
+
+test('visualizer stops animating when stage is closed or paused and uses resolved canvas color', () => {
+  const fillStyles = [];
+  let rafId = 0, cancelled = 0;
+  const panel = element();
+  const canvas = {
+    width: 0, height: 0,
+    getContext: () => ({
+      clearRect() {}, beginPath() {}, moveTo() {}, arcTo() {}, closePath() {},
+      set fillStyle(val) { fillStyles.push(val); },
+      fill() {}
+    })
+  };
+  const ctx = vm.createContext({
+    $: id => id === '#lyricsPanel' ? panel : id === '#viz' ? canvas : null,
+    audio: { paused: true }, analyser: null, vizData: null, vizRAF: null, vizColor: '#b82742',
+    window: { devicePixelRatio: 1, matchMedia: () => ({ matches: false }) },
+    getComputedStyle: () => ({ color: 'rgb(232, 79, 107)' }),
+    requestAnimationFrame: () => ++rafId,
+    cancelAnimationFrame: () => { cancelled++; }
+  });
+  for (const name of ['roundRect', 'refreshVizColor', 'stopViz', 'drawVizFrame', 'syncViz']) {
+    vm.runInContext(source.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0], ctx);
+  }
+  ctx.syncViz();
+  assert.equal(rafId, 0);
+  panel.classList.add('open');
+  ctx.audio.paused = false;
+  ctx.syncViz();
+  assert.equal(rafId, 1);
+  assert.equal(fillStyles.at(-1), 'rgb(232, 79, 107)');
+  ctx.audio.paused = true;
+  ctx.syncViz();
+  assert.equal(cancelled, 1);
+  assert.equal(ctx.vizRAF, null);
+});
+
+test('mobile overlays sit above mini-player, lyrics scroll is positioned, and dark accent-solid meets contrast', () => {
+  const css = fs.readFileSync('static/style.css', 'utf8');
+  assert.match(css, /\.lyrics-scroll\s*\{[^}]*position:\s*relative;/);
+  assert.match(css, /--accent-solid-dark:\s*#c92a46;/);
+  assert.match(css, /\.lyrics-panel\s*\{\s*z-index:\s*14;\s*\}/);
+  assert.match(css, /\.dl-drawer,\s*\.queue-panel,\s*\.cache-panel\s*\{\s*z-index:\s*15;\s*\}/);
 });

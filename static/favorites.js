@@ -69,6 +69,19 @@ const PlaylistState = (() => {
   const { key, metadata } = FavoritesState;
   const validName = name => typeof name === 'string' && name.trim() === name
     && name.length > 0 && name.length <= 100 && !['我的收藏', '全部歌单'].includes(name);
+  function newId() {
+    if (typeof crypto !== 'undefined') {
+      if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+      if (typeof crypto.getRandomValues === 'function') {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        const hex = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+      }
+    }
+    return `pl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  }
   function read() {
     try {
       const raw = localStorage.getItem(storageKey);
@@ -123,7 +136,9 @@ const PlaylistState = (() => {
     }
     let added = 0, skipped = 0;
     if (action === 'create') {
-      list = { id: crypto.randomUUID(), name, items: [] };
+      let generatedId;
+      try { generatedId = newId(); } catch { return { error: '无法生成歌单标识，请重试。' }; }
+      list = { id: generatedId, name, items: [] };
       state.lists.push(list);
     }
     if (action === 'create' || action === 'add') {

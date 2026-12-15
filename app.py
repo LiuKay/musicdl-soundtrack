@@ -27,6 +27,7 @@ from copy import copy
 from functools import wraps
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlparse
 from flask import (
     Flask, request, Response, jsonify, send_file, send_from_directory,
     stream_with_context, url_for,
@@ -81,6 +82,7 @@ COVER_MIME_SUFFIXES = {
     'image/gif': '.gif', 'image/avif': '.avif',
 }
 COVER_MIME_TYPES = set(COVER_MIME_SUFFIXES)
+MAX_COVER_BYTES = 5 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -156,10 +158,15 @@ def _cache_key(entry):
     song = entry['song_info']
     fields = (
         entry['source'],
+        _download_identity(entry),
+        getattr(song, 'identifier', ''),
         getattr(song, 'song_name', ''),
         getattr(song, 'singers', ''),
         getattr(song, 'album', ''),
         getattr(song, 'ext', ''),
+        getattr(song, 'duration', ''),
+        getattr(song, 'bitrate', ''),
+        getattr(song, 'quality', ''),
         getattr(song, 'file_size', ''),
         getattr(song, 'file_size_bytes', ''),
     )
@@ -243,7 +250,10 @@ def _cache_audio(entry, path, max_bytes):
         with requests.get(url, headers=entry['headers'], cookies=entry['cookies'],
                           stream=True, timeout=(10, 30), verify=False) as resp:
             resp.raise_for_status()
-            total = int(float(resp.headers.get('Content-Length', 0) or 0))
+            try:
+                total = int(float(resp.headers.get('Content-Length', 0) or 0))
+            except (TypeError, ValueError):
+                total = 0
             if total > max_bytes:
                 return
             written = 0
@@ -255,7 +265,7 @@ def _cache_audio(entry, path, max_bytes):
                     if written > max_bytes:
                         return
                     fp.write(chunk)
-        if written:
+        if written and (total <= 0 or written == total):
             with CACHE_LOCK:
                 os.replace(tmp, path)
     except Exception:
@@ -489,10 +499,13 @@ def _drain(buckets, cursors, source, seen, lock, emit):
 # ---------------------------------------------------------------------------
 DOWNLOADS = {}
 DOWNLOAD_CANCELLED = set()
+DOWNLOAD_INTERRUPTED = set()
 DL_LOCK = threading.Lock()
 DOWNLOAD_CONCURRENCY = 3
 DOWNLOAD_ACTIVE = 0
 DOWNLOAD_PENDING = deque()
+DOWNLOAD_THREADS = set()
+DOWNLOAD_SHUTTING_DOWN = False
 DOWNLOAD_QUEUE_LOCK = threading.Lock()
 TRANSCODE_LOCK = threading.Lock()
 DOWNLOAD_REQUEST_LOCK = threading.Lock()
@@ -698,31 +711,40 @@ def _save_download_metadata(path, entry):
                 pass
     cover_url = getattr(song, 'cover_url', None)
     if isinstance(cover_url, str) and cover_url.startswith('http'):
+        cover_tmp = None
         try:
             with requests.get(
                     cover_url,
                     headers={'User-Agent': entry['headers'].get('User-Agent', 'Mozilla/5.0')},
+                    stream=True,
                     timeout=(10, 20),
                     verify=False) as response:
                 response.raise_for_status()
-                cover_mime = response.headers.get('Content-Type', '').split(';', 1)[0].lower()
+                cover_mime = response.headers.get('Content-Type', '').split(';', 1)[0].strip().lower()
                 if cover_mime in COVER_MIME_TYPES:
                     cover_path = path + '.soundtrack.cover' + COVER_MIME_SUFFIXES[cover_mime]
                     cover_tmp = cover_path + '.part'
                     size = 0
                     with open(cover_tmp, 'wb') as fp:
                         for chunk in response.iter_content(chunk_size=64 * 1024):
+                            if not chunk:
+                                continue
                             size += len(chunk)
-                            if size > 5 * 1024 * 1024:
+                            if size > MAX_COVER_BYTES:
                                 break
                             fp.write(chunk)
-                    if size <= 5 * 1024 * 1024:
+                    if 0 < size <= MAX_COVER_BYTES:
                         os.replace(cover_tmp, cover_path)
+                        cover_tmp = None
                         metadata['cover_mime'] = cover_mime
-                    else:
-                        os.remove(cover_tmp)
         except (OSError, requests.RequestException):
             pass
+        finally:
+            if cover_tmp:
+                try:
+                    os.remove(cover_tmp)
+                except OSError:
+                    pass
     metadata_tmp = path + '.soundtrack.json.part'
     try:
         with open(metadata_tmp, 'w', encoding='utf-8') as fp:
@@ -977,7 +999,7 @@ def _persist_downloads_locked():
 def _set_dl(download_id, **fields):
     with DL_LOCK:
         rec = DOWNLOADS.setdefault(download_id, {})
-        if download_id in DOWNLOAD_CANCELLED:
+        if download_id in DOWNLOAD_CANCELLED or download_id in DOWNLOAD_INTERRUPTED:
             for key in ('path', 'tmp_path', 'download_root'):
                 if fields.get(key):
                     rec[key] = fields[key]
@@ -996,13 +1018,13 @@ def _get_dl(download_id):
 
 def _check_download_cancelled(download_id):
     with DL_LOCK:
-        if download_id in DOWNLOAD_CANCELLED:
+        if download_id in DOWNLOAD_CANCELLED or download_id in DOWNLOAD_INTERRUPTED:
             raise InterruptedError
 
 
 def _publish_download(download_id, tmp, path):
     with DL_LOCK:
-        if download_id in DOWNLOAD_CANCELLED:
+        if download_id in DOWNLOAD_CANCELLED or download_id in DOWNLOAD_INTERRUPTED:
             raise InterruptedError
         rec = DOWNLOADS[download_id]
         rec['replaced_existing'] = os.path.exists(path)
@@ -1049,20 +1071,22 @@ def _cancel_download(download_id):
         path = rec.get('path')
         tmp_path = rec.get('tmp_path')
         root = rec.get('download_root')
-        DOWNLOAD_CANCELLED.add(download_id)
-        rec['status'] = 'cancelling'
-        rec['updated'] = time.time()
+        terminal = status in DOWNLOAD_TERMINAL
+        if not terminal:
+            DOWNLOAD_CANCELLED.add(download_id)
+            rec['status'] = 'cancelling'
+            rec['updated'] = time.time()
     with DOWNLOAD_QUEUE_LOCK:
         pending = len(DOWNLOAD_PENDING)
         remaining = [job for job in DOWNLOAD_PENDING if job[0] != download_id]
         DOWNLOAD_PENDING.clear()
         DOWNLOAD_PENDING.extend(remaining)
         removed = len(DOWNLOAD_PENDING) != pending
-    active = not removed and status not in DOWNLOAD_TERMINAL
-    if not active:
+    active = not removed and not terminal
+    if not active and not terminal:
         with DL_LOCK:
             rec['status'] = 'cancelled'
-    if removed or status in DOWNLOAD_TERMINAL:
+    if removed or terminal:
         cleaned = _delete_download_files(
             path, tmp_path, include_audio=False, root=root,
         )
@@ -1091,32 +1115,39 @@ def _run_download_job(download_id, token):
     finally:
         with DL_LOCK:
             cancelled = download_id in DOWNLOAD_CANCELLED
+            interrupted = download_id in DOWNLOAD_INTERRUPTED
             rec = DOWNLOADS.get(download_id, {})
             path, tmp_path = rec.get('path'), rec.get('tmp_path')
             root = rec.get('download_root')
+            published = bool(rec.get('published'))
             include_audio = bool(
-                rec.get('published') and not rec.get('replaced_existing') and
+                cancelled and published and not rec.get('replaced_existing') and
                 not any(
                     other_id != download_id and
                     other.get('path') == path and other.get('published')
                     for other_id, other in DOWNLOADS.items()
                 )
             )
-        if cancelled:
+        if cancelled or interrupted:
             cleaned = _delete_download_files(
                 path, tmp_path, include_audio=include_audio, root=root,
             )
             with DL_LOCK:
                 DOWNLOAD_CANCELLED.discard(download_id)
+                DOWNLOAD_INTERRUPTED.discard(download_id)
                 rec = DOWNLOADS.get(download_id)
                 if rec is not None:
-                    rec['status'] = 'cancelled' if cleaned else 'error'
+                    if cancelled:
+                        rec['status'] = 'cancelled' if cleaned else 'error'
+                        if not cleaned:
+                            rec['message'] = '下载已停止，但无法清理本地文件'
+                    else:
+                        rec['status'] = 'done' if published else 'interrupted'
                     rec['updated'] = time.time()
-                    if not cleaned:
-                        rec['message'] = '下载已停止，但无法清理本地文件'
                     _persist_downloads_locked()
         with DOWNLOAD_QUEUE_LOCK:
             DOWNLOAD_ACTIVE -= 1
+            DOWNLOAD_THREADS.discard(threading.current_thread())
         _drain_download_queue()
 
 
@@ -1124,21 +1155,54 @@ def _drain_download_queue():
     global DOWNLOAD_ACTIVE
     while True:
         with DOWNLOAD_QUEUE_LOCK:
-            if DOWNLOAD_ACTIVE >= DOWNLOAD_CONCURRENCY or not DOWNLOAD_PENDING:
+            if DOWNLOAD_SHUTTING_DOWN or DOWNLOAD_ACTIVE >= DOWNLOAD_CONCURRENCY or not DOWNLOAD_PENDING:
                 return
             download_id, token = DOWNLOAD_PENDING.popleft()
             DOWNLOAD_ACTIVE += 1
-        thread = threading.Thread(
-            target=_run_download_job,
-            args=(download_id, token),
-            daemon=True,
-        )
+            thread = threading.Thread(
+                target=_run_download_job,
+                args=(download_id, token),
+                daemon=True,
+            )
+            DOWNLOAD_THREADS.add(thread)
         try:
             thread.start()
         except RuntimeError as err:
             with DOWNLOAD_QUEUE_LOCK:
                 DOWNLOAD_ACTIVE -= 1
+                DOWNLOAD_THREADS.discard(thread)
             _set_dl(download_id, status='error', message=str(err))
+
+
+def shutdown_downloads(timeout=5.0):
+    '''Stop active downloads/transcodes cleanly on app exit while preserving interrupted receipts.'''
+    global DOWNLOAD_SHUTTING_DOWN
+    with DOWNLOAD_QUEUE_LOCK:
+        DOWNLOAD_SHUTTING_DOWN = True
+        queued_ids = [ident for ident, _ in DOWNLOAD_PENDING]
+        DOWNLOAD_PENDING.clear()
+        threads = list(DOWNLOAD_THREADS)
+    with DL_LOCK:
+        now = time.time()
+        changed = False
+        for ident, rec in DOWNLOADS.items():
+            if rec.get('status') not in DOWNLOAD_TERMINAL:
+                if ident in queued_ids:
+                    rec['status'] = 'interrupted'
+                    rec['updated'] = now
+                    changed = True
+                else:
+                    DOWNLOAD_INTERRUPTED.add(ident)
+        if changed:
+            _persist_downloads_locked()
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    for thread in threads:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        thread.join(timeout=remaining)
+    with DOWNLOAD_QUEUE_LOCK:
+        DOWNLOAD_SHUTTING_DOWN = False
 
 
 def _enqueue_download(download_id, token):
@@ -1217,12 +1281,26 @@ app = Flask(__name__, static_folder=None)
 requests.packages.urllib3.disable_warnings()
 
 
+def _origin_matches_host(origin, expected_host):
+    parsed = urlparse(origin)
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        return False
+    return parsed.netloc.lower() == expected_host.lower()
+
+
 @app.before_request
 def require_local_host():
     host = request.host.lower()
     hostname = host[1:].split(']', 1)[0] if host.startswith('[') else host.split(':', 1)[0]
     if hostname not in {'127.0.0.1', 'localhost', '::1'}:
         return '', 403
+    if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+        origin = request.headers.get('Origin')
+        if origin is not None and not _origin_matches_host(origin, host):
+            return '', 403
+        fetch_site = request.headers.get('Sec-Fetch-Site')
+        if fetch_site is not None and fetch_site.lower() not in {'same-origin', 'none'}:
+            return '', 403
 
 
 @app.route('/')
@@ -1390,11 +1468,33 @@ def api_cover(token):
     if not isinstance(url, str) or not url.startswith('http'):
         return '', 404
     try:
-        up = requests.get(url, headers={'User-Agent': entry['headers'].get('User-Agent', 'Mozilla/5.0')},
-                          timeout=(10, 20), verify=False)
-        return Response(up.content, status=up.status_code,
-                        headers={'Content-Type': up.headers.get('Content-Type', 'image/jpeg'),
-                                 'Cache-Control': 'public, max-age=86400'})
+        with requests.get(
+                url,
+                headers={'User-Agent': entry['headers'].get('User-Agent', 'Mozilla/5.0')},
+                stream=True, timeout=(10, 20), verify=False) as up:
+            if up.status_code != 200:
+                return '', 404 if up.status_code == 404 else 502
+            cover_mime = up.headers.get('Content-Type', '').split(';', 1)[0].strip().lower()
+            if cover_mime not in COVER_MIME_TYPES:
+                return '', 404
+            chunks = []
+            size = 0
+            for chunk in up.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > MAX_COVER_BYTES:
+                    return '', 502
+                chunks.append(chunk)
+            return Response(
+                b''.join(chunks),
+                status=200,
+                headers={
+                    'Content-Type': cover_mime,
+                    'X-Content-Type-Options': 'nosniff',
+                    'Cache-Control': 'public, max-age=86400',
+                },
+            )
     except Exception:
         return '', 502
 
@@ -1544,6 +1644,37 @@ def api_download_concurrency():
     except (TypeError, ValueError):
         return jsonify({'error': '同时下载数必须是 1–5'}), 400
     return jsonify({'concurrency': concurrency})
+
+
+@app.route('/api/downloads/progress')
+def api_downloads_progress():
+    @stream_with_context
+    def generate():
+        yield 'retry: 10000\n\n'
+        sent = {}
+        while True:
+            with DL_LOCK:
+                snapshot = {ident: dict(rec) for ident, rec in DOWNLOADS.items()}
+            active = False
+            for ident, rec in snapshot.items():
+                payload = _public_download(ident, rec)
+                if payload.get('status') not in DOWNLOAD_TERMINAL:
+                    active = True
+                serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+                if sent.get(ident) != serialized:
+                    sent[ident] = serialized
+                    yield f'event: progress\ndata: {serialized}\n\n'
+            for ident in list(sent):
+                if ident not in snapshot:
+                    sent.pop(ident, None)
+                    yield f'event: removed\ndata: {json.dumps({"download_id": ident}, ensure_ascii=False)}\n\n'
+            if not active:
+                yield 'event: idle\ndata: {}\n\n'
+                return
+            time.sleep(0.3)
+
+    return Response(generate(), mimetype='text/event-stream',
+                    headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
 
 @app.route('/api/download/<download_id>/progress')
