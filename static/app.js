@@ -1424,7 +1424,6 @@ function syncRepeatMode() {
   }
 }
 $('#queueToggle').onclick = () => { renderQueue(); setPanel($('#queuePanel').classList.contains('open') ? null : 'queuePanel'); };
-$('#queueClose').onclick = () => setPanel(null);
 $('#clearQueue').onclick = () => {
   activeQueue = currentToken ? [currentToken] : [];
   resetShuffle(); renderQueue(); pruneTracks();
@@ -1709,16 +1708,36 @@ function syncLyric(c) {
 }
 function setPanel(name) {
   let focusTarget = null;
+  const inspector = $('#inspectorDrawer');
+  const inspectorOpen = name === 'dlDrawer' || name === 'queuePanel';
+  const inspectorClose = inspectorOpen ? $('#inspectorClose') : null;
+  if (inspector) {
+    const wasDl = $('#dlDrawer').classList.contains('open');
+    const wasQueue = $('#queuePanel').classList.contains('open');
+    const restoreInspectorFocus = inspector.contains(document.activeElement);
+    inspector.classList.toggle('open', inspectorOpen);
+    inspector.inert = !inspectorOpen;
+    if (inspectorOpen && !wasDl && !wasQueue) {
+      // Make the close button focusable on the first frame without ending the slide.
+      inspector.getAnimations?.().find(animation => animation.transitionProperty === 'visibility')?.finish();
+    }
+    $('#dlTab')?.setAttribute('aria-selected', String(name === 'dlDrawer'));
+    $('#queueTab')?.setAttribute('aria-selected', String(name === 'queuePanel'));
+    if (!name && restoreInspectorFocus) {
+      focusTarget = wasDl ? $('#downloadsButton') : (wasQueue ? $('#queueToggle') : null);
+    }
+  }
   [['lyricsPanel', 'lyricsToggle', 'lyricsClose'], ['dlDrawer', 'downloadsButton', 'dlClose'], ['queuePanel', 'queueToggle', 'queueClose'], ['cachePanel', 'cacheManage', 'cacheClose']].forEach(([id, trigger, close]) => {
     const open = name === id;
     const panel = $('#' + id);
     const restoreFocus = !open && panel.contains(document.activeElement);
     panel.classList.toggle('open', open);
     panel.inert = !open;
+    if (inspector && (id === 'dlDrawer' || id === 'queuePanel')) panel.hidden = !open;
     $('#' + trigger).classList.toggle('on', open);
     $('#' + trigger).setAttribute('aria-expanded', String(open));
     if (restoreFocus && !name) focusTarget = $('#' + trigger);
-    if (open) focusTarget = $('#' + close);
+    if (open) focusTarget = inspectorClose || $('#' + close);
   });
   $('#npCoverBtn')?.setAttribute('aria-expanded', String(name === 'lyricsPanel'));
   $('#mobileDownloadsButton')?.classList.toggle('on', name === 'dlDrawer');
@@ -1736,8 +1755,10 @@ function setPanel(name) {
 }
 function handlePanelFocus(event) {
   if (event.target.closest('dialog, #player')) return;
-  const panel = document.querySelector('.lyrics-panel.open, .dl-drawer.open, .queue-panel.open, .cache-panel.open');
-  if (!panel || panel.contains(event.target) || event.target.getAttribute('aria-controls') === panel.id) return;
+  const panel = document.querySelector('.lyrics-panel.open, .inspector-drawer.open, .dl-drawer.open, .queue-panel.open, .cache-panel.open');
+  if (!panel || panel.contains(event.target)) return;
+  const controls = event.target.getAttribute('aria-controls');
+  if (controls === panel.id || (panel.id === 'inspectorDrawer' && ['dlDrawer', 'queuePanel'].includes(controls))) return;
   // These drawers are non-modal. Tabbing back into the workspace reveals it
   // instead of leaving keyboard focus behind an opaque drawer on a phone.
   setPanel(null);
@@ -1750,19 +1771,21 @@ $('#npTextTrigger').onclick = () => {
   if (window.matchMedia('(max-width: 640px)').matches) toggleLyricsStage();
 };
 $('#lyricsClose').onclick = () => setPanel(null);
+if ($('#inspectorClose')) $('#inspectorClose').onclick = () => setPanel(null);
 document.querySelectorAll('[data-switch-panel]').forEach(tab => {
   tab.onclick = () => {
+    if (tab.getAttribute('aria-selected') === 'true') return;
     const target = tab.dataset.switchPanel;
     if (target === 'queuePanel') renderQueue();
     setPanel(target);
-    $('#' + target)?.querySelector('[role="tab"][aria-selected="true"]')?.focus();
+    tab.focus();
     if (target === 'dlDrawer') { loadLibrary(); restoreDownloads(); }
   };
 });
 document.querySelectorAll('.inspector-tabs').forEach(tablist => {
   tablist.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-    const switcher = tablist.querySelector('[data-switch-panel]');
+    const switcher = tablist.querySelector('[role="tab"][aria-selected="false"]');
     if (!switcher) return;
     event.preventDefault();
     switcher.click();
@@ -1780,7 +1803,6 @@ const toggleDownloadsDrawer = () => {
 };
 fab.onclick = toggleDownloadsDrawer;
 if ($('#mobileDownloadsButton')) $('#mobileDownloadsButton').onclick = toggleDownloadsDrawer;
-$('#dlClose').onclick = () => setPanel(null);
 
 async function loadLibrary() {
   const requestId = ++libraryRequestId;
@@ -1903,7 +1925,10 @@ function renderLibrary() {
           <span class="view-count">${mb(t.file_size_bytes)}</span>
         </div>
         <div class="library-row-actions">
-          <div class="library-actions"><button class="library-export" type="button" aria-label="导出 MP3 ${esc(t.song_name)}" ${t.ext === 'mp3' ? 'hidden' : ''}>导出 MP3</button><a href="${esc(t.stream_url)}?download=1" aria-label="保存到设备 ${esc(t.song_name)}" download>保存到设备</a></div>
+          <div class="library-actions">
+            <button class="library-export" type="button" aria-label="导出 MP3 ${esc(t.song_name)}" ${t.ext === 'mp3' ? 'hidden' : ''}>导出 MP3</button>
+            <a class="library-save" href="${esc(t.stream_url)}?download=1" aria-label="保存到设备 ${esc(t.song_name)}" download ${desktopReady ? 'hidden' : ''}>保存到设备</a>
+          </div>
           <div class="library-icon-btns">
             <button class="library-play" type="button" aria-label="播放 ${esc(t.song_name)}">${ICON_PLAY}</button>
             <button class="library-more" type="button" title="更多操作" aria-label="更多操作 ${esc(t.song_name)}">⋯</button>
@@ -2025,6 +2050,7 @@ window.addEventListener('pywebviewready', async () => {
   updateLeaveWarning();
   document.querySelectorAll('.library-item').forEach(item => item.classList.add('desktop'));
   document.querySelectorAll('.library-reveal').forEach(button => { button.hidden = false; });
+  document.querySelectorAll('.library-save').forEach(link => { link.hidden = true; });
   const button = $('#chooseDownloadDir');
   button.hidden = false;
   try {
@@ -2697,7 +2723,7 @@ function handleShortcuts(e) {
   }
   if (e.key === '?') { e.preventDefault(); openShortcutHelp(); return; }
   const panelOpen = typeof document !== 'undefined'
-    && Boolean(document.querySelector?.('.lyrics-panel.open, .dl-drawer.open, .queue-panel.open, .cache-panel.open'));
+    && Boolean(document.querySelector?.('.lyrics-panel.open, .inspector-drawer.open, .dl-drawer.open, .queue-panel.open, .cache-panel.open'));
   if (!panelOpen && (currentView === 'search' || !currentView)) {
     if (['ArrowUp', 'ArrowDown'].includes(e.key) && visibleSearchTokens.length) {
       e.preventDefault();

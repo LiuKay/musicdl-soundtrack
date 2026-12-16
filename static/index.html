@@ -406,76 +406,72 @@ try {
   </div>
 </aside>
 
-<!-- Downloads Inspector Drawer -->
-<aside class="dl-drawer" id="dlDrawer" aria-label="下载任务" inert>
+<!-- Unified Right Inspector Drawer (Queue & Downloads Tabs) -->
+<aside class="inspector-drawer" id="inspectorDrawer" aria-label="播放队列与下载任务" inert>
   <div class="inspector-head">
     <div class="inspector-tabs" role="tablist" aria-label="侧栏面板切换">
-      <button type="button" role="tab" aria-selected="false" class="inspector-tab" data-switch-panel="queuePanel">播放队列</button>
-      <button type="button" role="tab" aria-selected="true" class="inspector-tab">下载任务</button>
+      <button type="button" role="tab" id="queueTab" aria-selected="false" aria-controls="queuePanel" class="inspector-tab" data-switch-panel="queuePanel">播放队列 <small id="queueCount">0</small></button>
+      <button type="button" role="tab" id="dlTab" aria-selected="false" aria-controls="dlDrawer" class="inspector-tab" data-switch-panel="dlDrawer">下载任务</button>
     </div>
-    <button id="dlClose" type="button" aria-label="关闭下载面板">✕</button>
+    <button id="inspectorClose" type="button" aria-label="关闭侧边面板">✕</button>
   </div>
 
-  <div class="dl-folder">
-    <div>
-      <span class="dl-folder-label">下载目录</span>
-      <span class="dl-folder-path" id="downloadDir">~/Downloads/Soundtrack</span>
+  <!-- Downloads Tab Panel -->
+  <div class="inspector-pane dl-drawer" id="dlDrawer" role="tabpanel" aria-labelledby="dlTab" hidden inert>
+    <div class="dl-folder">
+      <div>
+        <span class="dl-folder-label">下载目录</span>
+        <span class="dl-folder-path" id="downloadDir">~/Downloads/Soundtrack</span>
+      </div>
+      <button id="chooseDownloadDir" class="neutral-btn" type="button" hidden>选择</button>
     </div>
-    <button id="chooseDownloadDir" class="neutral-btn" type="button" hidden>选择</button>
+
+    <label class="dl-concurrency" for="downloadConcurrency">
+      <span>同时下载</span>
+      <select id="downloadConcurrency" aria-label="同时下载歌曲数">
+        <option value="1">1 首</option>
+        <option value="2">2 首</option>
+        <option value="3" selected>3 首</option>
+        <option value="4">4 首</option>
+        <option value="5">5 首</option>
+      </select>
+    </label>
+
+    <details class="conversion-help">
+      <summary>MP3 转换 <span id="conversionStatus" role="status">正在检测…</span></summary>
+      <p id="conversionHelp">桌面版内置转换功能，无需额外安装。原始 MP3 直接保存，其他支持的音频可转为 MP3；转换不会提升音质。</p>
+      <div id="conversionTroubleshooting" hidden>
+        <p>桌面版请先重新下载完整应用。源码运行时，需要在运行声轨的电脑安装 FFmpeg 和 FFprobe（含 libmp3lame 编码器）。</p>
+        <p>macOS：<code>brew install ffmpeg</code>；Windows：安装后将两个程序所在的 bin 目录加入 PATH，再重新打开声轨。</p>
+        <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">FFmpeg 官方下载说明</a>
+      </div>
+      <p>内置转换使用 FFmpeg 和 LAME；许可与对应源码说明见应用内 audio-tools/licenses 目录及项目 Release 附件。</p>
+      <button id="checkConversion" class="neutral-btn" type="button">重新检测</button>
+    </details>
+
+    <div class="dl-scroll">
+      <p class="dl-exit-notice" id="downloadExitNotice" role="status">关闭此页面不会停止已提交的任务，但请保持后台程序运行。停止后台后，未完成任务需要重新添加。</p>
+      <p class="dl-exit-notice" id="downloadHistoryNotice" role="status" hidden></p>
+      <section class="dl-section">
+        <div class="dl-section-title">进行中与失败 <button id="retryFailed" class="neutral-btn" type="button" disabled>重试失败项</button></div>
+        <ul class="dl-list" id="dlList" role="list">
+          <li class="dl-empty">暂无下载任务</li>
+        </ul>
+      </section>
+      <section class="dl-section">
+        <div class="dl-section-title">最近完成 <small>本次运行</small></div>
+        <ul class="dl-list" id="recentList" role="list"><li class="dl-empty">完成后可在这里找到文件</li></ul>
+      </section>
+    </div>
+    <button id="openLocalLibrary" class="drawer-library-link" type="button">查看本地音乐 →</button>
   </div>
 
-  <label class="dl-concurrency" for="downloadConcurrency">
-    <span>同时下载</span>
-    <select id="downloadConcurrency" aria-label="同时下载歌曲数">
-      <option value="1">1 首</option>
-      <option value="2">2 首</option>
-      <option value="3" selected>3 首</option>
-      <option value="4">4 首</option>
-      <option value="5">5 首</option>
-    </select>
-  </label>
-
-  <details class="conversion-help">
-    <summary>MP3 转换 <span id="conversionStatus" role="status">正在检测…</span></summary>
-    <p id="conversionHelp">桌面版内置转换功能，无需额外安装。原始 MP3 直接保存，其他支持的音频可转为 MP3；转换不会提升音质。</p>
-    <div id="conversionTroubleshooting" hidden>
-      <p>桌面版请先重新下载完整应用。源码运行时，需要在运行声轨的电脑安装 FFmpeg 和 FFprobe（含 libmp3lame 编码器）。</p>
-      <p>macOS：<code>brew install ffmpeg</code>；Windows：安装后将两个程序所在的 bin 目录加入 PATH，再重新打开声轨。</p>
-      <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">FFmpeg 官方下载说明</a>
-    </div>
-    <p>内置转换使用 FFmpeg 和 LAME；许可与对应源码说明见应用内 audio-tools/licenses 目录及项目 Release 附件。</p>
-    <button id="checkConversion" class="neutral-btn" type="button">重新检测</button>
-  </details>
-
-  <div class="dl-scroll">
-    <p class="dl-exit-notice" id="downloadExitNotice" role="status">关闭此页面不会停止已提交的任务，但请保持后台程序运行。停止后台后，未完成任务需要重新添加。</p>
-    <p class="dl-exit-notice" id="downloadHistoryNotice" role="status" hidden></p>
-    <section class="dl-section">
-      <div class="dl-section-title">进行中与失败 <button id="retryFailed" class="neutral-btn" type="button" disabled>重试失败项</button></div>
-      <ul class="dl-list" id="dlList" role="list">
-        <li class="dl-empty">暂无下载任务</li>
-      </ul>
-    </section>
-    <section class="dl-section">
-      <div class="dl-section-title">最近完成 <small>本次运行</small></div>
-      <ul class="dl-list" id="recentList" role="list"><li class="dl-empty">完成后可在这里找到文件</li></ul>
-    </section>
+  <!-- Queue Tab Panel -->
+  <div class="inspector-pane queue-panel" id="queuePanel" role="tabpanel" aria-labelledby="queueTab" hidden inert>
+    <div class="queue-heading"><span>搜索不会打断此列表</span><button id="clearQueue" class="neutral-btn" type="button">清空待播</button></div>
+    <div class="queue-heading"><span id="queueSaveStatus" role="status">自动保留前 200 首，恢复后暂停</span><button id="clearAllQueue" class="neutral-btn" type="button">清空并停止</button></div>
+    <ol id="queueList" class="queue-list" role="list"></ol>
   </div>
-  <button id="openLocalLibrary" class="drawer-library-link" type="button">查看本地音乐 →</button>
-</aside>
-
-<!-- Queue Inspector Drawer -->
-<aside class="queue-panel" id="queuePanel" aria-label="播放队列" inert>
-  <div class="inspector-head">
-    <div class="inspector-tabs" role="tablist" aria-label="侧栏面板切换">
-      <button type="button" role="tab" aria-selected="true" class="inspector-tab">播放队列 <small id="queueCount">0</small></button>
-      <button type="button" role="tab" aria-selected="false" class="inspector-tab" data-switch-panel="dlDrawer">下载任务</button>
-    </div>
-    <button id="queueClose" type="button" aria-label="关闭播放队列">✕</button>
-  </div>
-  <div class="queue-heading"><span>搜索不会打断此列表</span><button id="clearQueue" class="neutral-btn" type="button">清空待播</button></div>
-  <div class="queue-heading"><span id="queueSaveStatus" role="status">自动保留前 200 首，恢复后暂停</span><button id="clearAllQueue" class="neutral-btn" type="button">清空并停止</button></div>
-  <ol id="queueList" class="queue-list" role="list"></ol>
 </aside>
 
 <!-- Cache Drawer -->
