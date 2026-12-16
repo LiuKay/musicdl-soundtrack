@@ -917,6 +917,7 @@ body:not(.audio-playing) .eq i { animation-play-state: paused; }
 .library-badges { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .library-row-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .library-actions { display: inline-flex; align-items: center; gap: 6px; }
+.library-actions:not(:has(> :not([hidden]))) { display: none; }
 .library-actions .library-export, .library-actions a {
   display: inline-flex;
   align-items: center;
@@ -1289,8 +1290,8 @@ kbd {
   font-weight: 700;
 }
 
-/* Right Inspector Drawers (Downloads, Queue, Cache) */
-.dl-drawer, .queue-panel, .cache-panel {
+/* Right Inspector Drawers (Unified Queue/Downloads Tabs + Cache) */
+.inspector-drawer, .cache-panel {
   position: fixed;
   right: 0;
   top: 0;
@@ -1306,10 +1307,17 @@ kbd {
   visibility: hidden;
   transition: transform .22s ease-out, visibility .22s;
 }
-.dl-drawer.open, .queue-panel.open, .cache-panel.open {
+.inspector-drawer.open, .cache-panel.open {
   transform: none;
   visibility: visible;
   box-shadow: -12px 0 36px rgb(0 0 0 / .14);
+}
+.inspector-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .inspector-head, .lyrics-head {
   display: flex;
@@ -1702,14 +1710,14 @@ kbd {
   .seek-track::before, .seek-fill { top: 0; height: 2px; border-radius: 0; }
 
   /* Fullscreen Stage & Drawers on Mobile */
-  .lyrics-panel, .dl-drawer, .queue-panel, .cache-panel {
+  .lyrics-panel, .inspector-drawer, .cache-panel {
     left: 0;
     right: 0;
     width: 100%;
     bottom: var(--tabbar-h);
   }
   .lyrics-panel { z-index: 14; }
-  .dl-drawer, .queue-panel, .cache-panel { z-index: 15; }
+  .inspector-drawer, .cache-panel { z-index: 15; }
   .stage-head { padding: 12px 16px; }
   .stage-body { padding: 16px; gap: 16px; }
   .stage-cover { width: 168px; height: 168px; }

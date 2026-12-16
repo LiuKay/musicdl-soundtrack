@@ -311,6 +311,44 @@ test('switching drawers focuses only the new drawer after all visibility changes
   assert.equal(nodes['#lyricsPanel'].inert, true);
 });
 
+test('inspector stays open across tabs and restores focus to the active pane’s trigger', () => {
+  const ids = ['inspectorDrawer', 'inspectorClose', 'dlTab', 'queueTab', 'dlDrawer', 'downloadsButton',
+    'queuePanel', 'queueToggle', 'lyricsPanel', 'lyricsToggle', 'cachePanel', 'cacheManage'];
+  const nodes = Object.fromEntries(ids.map(id => ['#' + id, element()]));
+  const $ = id => nodes[id];
+  const document = { activeElement: null };
+  for (const node of Object.values(nodes)) node.focus = () => { document.activeElement = node; };
+  const inspector = $('#inspectorDrawer');
+  inspector.contains = node => [$('#inspectorClose'), $('#dlTab'), $('#queueTab')].includes(node);
+  let visible = false;
+  inspector.getAnimations = () => [
+    { transitionProperty: 'transform', finish() { assert.fail('keep the slide animation running'); } },
+    { transitionProperty: 'visibility', finish() { visible = true; } }
+  ];
+  $('#inspectorClose').focus = () => { if (visible) document.activeElement = $('#inspectorClose'); };
+  const setPanel = helper('setPanel', { $, document });
+  function checkPanel(name, focusId) {
+    setPanel(name);
+    assert.equal(inspector.classList.contains('open'), Boolean(name));
+    assert.equal(inspector.inert, !name);
+    for (const [id, tab] of [['dlDrawer', '#dlTab'], ['queuePanel', '#queueTab']]) {
+      const pane = $('#' + id);
+      assert.equal(pane.classList.contains('open'), name === id);
+      assert.equal(pane.hidden, name !== id);
+      assert.equal(pane.inert, name !== id);
+      assert.equal($(tab).getAttribute('aria-selected'), String(name === id));
+    }
+    assert.equal(document.activeElement, $(focusId));
+  }
+  checkPanel('dlDrawer', '#inspectorClose');
+  $('#queueTab').focus();
+  checkPanel('queuePanel', '#inspectorClose');
+  checkPanel(null, '#queueToggle');
+  visible = false;
+  checkPanel('dlDrawer', '#inspectorClose');
+  checkPanel(null, '#downloadsButton');
+});
+
 test('Space preserves native summary and link behavior without toggling playback', () => {
   const shortcuts = helper('handleShortcuts', { $: () => ({ click() { assert.fail('not a playback shortcut'); } }) });
   for (const tag of ['summary', 'a']) shortcuts({ code: 'Space', preventDefault() { assert.fail('keep native key action'); },
@@ -327,6 +365,24 @@ test('focus returning to the workspace dismisses an overlapping non-modal drawer
   focus({ target: target({ closest: () => ({}) }) }); // Player or native dialog.
   assert.equal(closed.length, 0);
   focus({ target: target({}) });
+  assert.deepEqual(closed, [null]);
+});
+
+test('focus on either pane trigger keeps the shared inspector open until click', () => {
+  const closed = [];
+  const inspector = { ...element(), id: 'inspectorDrawer' };
+  const focus = helper('handlePanelFocus', {
+    document: { querySelector: selector => selector.includes('.inspector-drawer.open') ? inspector : null },
+    setPanel: name => closed.push(name)
+  });
+  const target = { ...element(), closest: () => null };
+  for (const id of ['dlDrawer', 'queuePanel']) {
+    target.setAttribute('aria-controls', id);
+    focus({ target });
+  }
+  assert.deepEqual(closed, []);
+  target.setAttribute('aria-controls', 'lyricsPanel');
+  focus({ target });
   assert.deepEqual(closed, [null]);
 });
 
@@ -1040,7 +1096,7 @@ test('changing download directory invalidates old file actions even if the next 
   assert.doesNotMatch(context.libraryErrorMessage, /上次读取/);
 });
 
-test('playing a filtered library uses a snapshot without including hidden tracks', () => {
+function renderFilteredLibrary(desktopReady) {
   const nodes = new Map();
   const $ = id => { if (!nodes.has(id)) nodes.set(id, { ...element(), value: '' }); return nodes.get(id); };
   const rows = [];
@@ -1048,7 +1104,7 @@ test('playing a filtered library uses a snapshot without including hidden tracks
   $('#libraryList').appendChild = row => rows.push(row);
   const calls = [];
   helper('renderLibrary', { $, libraryQueue: ['hidden', 'shown'], libraryLoading: false, libraryLoaded: true,
-    libraryErrorMessage: '', currentToken: null, desktopReady: false,
+    libraryErrorMessage: '', currentToken: null, desktopReady,
     visibleLibraryTracks: () => [{ token: 'shown', song_name: '现场版', singers: '', ext: 'mp3', stream_url: '/local/shown' }],
     document: { createElement: () => {
       const buttons = new Map();
@@ -1059,6 +1115,20 @@ test('playing a filtered library uses a snapshot without including hidden tracks
     esc: value => value || '', mb: () => '1MB', ICON_PLAY: '', ICON_FOLDER: '', ICON_TRASH: '',
     play: (token, tokens) => calls.push([token, Array.from(tokens)])
   })();
+  return { rows, calls };
+}
+
+test('local library hides the save link only in the desktop app', () => {
+  for (const desktopReady of [false, true]) {
+    const { rows } = renderFilteredLibrary(desktopReady);
+    const link = rows[0].innerHTML.match(/<a\b[^>]*class="library-save"[^>]*>/);
+    assert.ok(link);
+    assert.equal(/\shidden\b/.test(link[0]), desktopReady);
+  }
+});
+
+test('playing a filtered library uses a snapshot without including hidden tracks', () => {
+  const { rows, calls } = renderFilteredLibrary(false);
   assert.equal(calls.length, 0, 'rendering a filter must not change playback');
   rows[0].querySelector('.library-play').onclick();
   assert.deepEqual(calls, [['shown', ['shown']]]);
@@ -1221,7 +1291,7 @@ test('mobile overlays sit above mini-player, lyrics scroll is positioned, and da
   assert.match(css, /\.lyrics-scroll\s*\{[^}]*position:\s*relative;/);
   assert.match(css, /--accent-solid-dark:\s*#c92a46;/);
   assert.match(css, /\.lyrics-panel\s*\{\s*z-index:\s*14;\s*\}/);
-  assert.match(css, /\.dl-drawer,\s*\.queue-panel,\s*\.cache-panel\s*\{\s*z-index:\s*15;\s*\}/);
+  assert.match(css, /\.inspector-drawer,\s*\.cache-panel\s*\{\s*z-index:\s*15;\s*\}/);
 });
 
 test('saveSession preserves current track window and resume position for playlists over 200 tracks', () => {
