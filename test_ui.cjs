@@ -6,6 +6,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(process.env.UI_SOURCE || 'static/app.js', 'utf8');
 
+const SessionState = vm.runInNewContext(fs.readFileSync('static/session.js', 'utf8') + '\nSessionState');
+const libraryContext = () => ({ SessionState, document: { body: { dataset: {} } }, playingFile: null });
+
 function element() {
   const attributes = new Map();
   const classes = new Set();
@@ -31,7 +34,7 @@ function element() {
 function helper(name, context = {}) {
   const match = source.match(new RegExp(`(?:async )?function ${name}\\([^]*?\\n\\}`));
   assert.ok(match, `${name} is present`);
-  return vm.runInNewContext(`(${match[0]})`, { pendingDownloadRequests: 0, updateLeaveWarning() {}, downloadOrganization: () => ({ layout: 'source', naming: 'title-artist' }), ...context });
+  return vm.runInNewContext(`(${match[0]})`, { ...libraryContext(), findLocal: SessionState.localLookup([]), pendingDownloadRequests: 0, updateLeaveWarning() {}, downloadOrganization: () => ({ layout: 'source', naming: 'title-artist' }), ...context });
 }
 
 function cacheContext(fetch, confirm = () => true) {
@@ -580,7 +583,7 @@ test('trash confirmation retains the clicked button after DOM event dispatch end
   const click = vm.runInNewContext(`(${handler})`, {
     t: { song_name: 'Song', delete_url: '/delete/song', relative: 'song.wav', restore_key: 'identity' },
     confirmMusicTrash: () => new Promise(resolve => { resolveConsent = resolve; }),
-    tracks: new Map(), currentToken: null, libraryQueue: [], reconcileLocalQueue() {}, renderQueue() {},
+    tracks: new Map(), currentToken: null, playingFile: null, libraryQueue: [], reconcileLocalQueue() {}, renderQueue() {},
     loadLibrary: async () => {}, toast() {}, fetch: async (url, options) => {
       calls.push([url, options.headers['If-Match']]); return { ok: true, status: 204 };
     }
@@ -834,7 +837,7 @@ test('an old download release cannot unlock a newer retry of the same track', as
 test('a slow older library response cannot overwrite the latest library', async () => {
   const responses = [];
   const nodes = new Map();
-  const load = helper('loadLibrary', { libraryRequestId: 0, libraryQueue: [], activeQueue: [], shuffleOrder: [], tracks: new Map(),
+  const load = helper('readLibrary', { libraryRequestId: 0, libraryQueue: [], activeQueue: [], shuffleOrder: [], tracks: new Map(),
     libraryLoading: false, libraryLoaded: false, libraryErrorMessage: '', renderLibrary() {}, pruneTracks() {}, scheduleDownloadMarkers() {},
     $: id => { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); }, renderQueue() {}, reconcileLocalQueue() {},
     fetch: () => new Promise(resolve => responses.push(resolve)) });
@@ -1052,10 +1055,10 @@ test('switching between search and library hides only the view and preserves pla
 
 test('library refresh failures preserve the last known queue and expose recovery', async () => {
   const context = vm.createContext({ libraryRequestId: 0, libraryLoaded: true, libraryLoading: false,
-    libraryErrorMessage: '', libraryQueue: ['saved'], tracks: new Map([['saved', {}]]),
+    libraryErrorMessage: '', libraryQueue: ['saved'], tracks: new Map([['saved', {}]]), ...libraryContext(),
     $: () => element(), renderLibrary() {}, fetch: async () => ({ ok: false }) });
-  vm.runInContext(source.match(/async function loadLibrary\([^]*?\n\}/)[0], context);
-  await vm.runInContext('loadLibrary()', context);
+  vm.runInContext(source.match(/async function readLibrary\([^]*?\n\}/)[0], context);
+  await vm.runInContext('readLibrary()', context);
   assert.match(context.libraryErrorMessage, /上次读取/);
   assert.equal(context.libraryLoading, false);
   assert.deepEqual(context.libraryQueue, ['saved']);
@@ -1067,9 +1070,9 @@ test('refresh removes missing local tracks even when they are filtered out', asy
     activeQueue: ['remote', 'missing', 'kept'], shuffleOrder: ['missing', 'kept', 'remote'],
     tracks: new Map([['remote', {}], ['missing', {}], ['kept', {}]]),
     $: () => element(), renderLibrary() {}, renderQueue() {}, reconcileLocalQueue() {}, pruneTracks() {}, scheduleDownloadMarkers() {},
-    fetch: async () => ({ ok: true, json: async () => ({ directory: '/music', tracks: [{ token: 'kept' }] }) }) });
-  vm.runInContext(source.match(/async function loadLibrary\([^]*?\n\}/)[0], context);
-  await vm.runInContext('loadLibrary()', context);
+    ...libraryContext(), fetch: async () => ({ ok: true, json: async () => ({ directory: '/music', tracks: [{ token: 'kept' }] }) }) });
+  vm.runInContext(source.match(/async function readLibrary\([^]*?\n\}/)[0], context);
+  await vm.runInContext('readLibrary()', context);
   assert.equal(context.tracks.has('missing'), false);
   assert.deepEqual(Array.from(context.activeQueue), ['remote', 'kept']);
   assert.deepEqual(Array.from(context.libraryQueue), ['kept']);
@@ -1082,8 +1085,8 @@ test('changing download directory invalidates old file actions even if the next 
     activeQueue: ['remote', 'local-a'], shuffleOrder: ['local-a', 'remote'],
     tracks: new Map([['remote', {}], ['local-a', { local: true }]]),
     $: id => { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); },
-    renderLibrary() {}, renderQueue() {}, fetch: async () => ({ ok: false }) });
-  for (const name of ['invalidateLibrary', 'loadLibrary']) {
+    ...libraryContext(), renderLibrary() {}, renderQueue() {}, fetch: async () => ({ ok: false }) });
+  for (const name of ['invalidateLibrary', 'readLibrary', 'loadLibrary']) {
     vm.runInContext(source.match(new RegExp(`(?:async )?function ${name}\\([^]*?\\n\\}`))[0], context);
   }
   vm.runInContext('invalidateLibrary()', context);
@@ -1243,7 +1246,7 @@ test('favorite row highlights update on track switch and clear on stop', () => {
   assert.equal(favRow.classList.contains('playing'), true);
 
   helper('clearLocalPlayback', {
-    $, document, activeQueue: ['tok'], shuffleOrder: ['tok'], currentToken: 'tok', pendingResume: null,
+    $, document, tracks: new Map([['tok', track]]), activeQueue: ['tok'], shuffleOrder: ['tok'], currentToken: 'tok', pendingResume: null,
     cancelPlaybackRequest() {}, mediaControls: { clear() {} }, audio: { pause() {}, removeAttribute() {}, load() {} },
     updateFavoriteCurrent() {}, updateDownloadCurrent() {}, applyStageAmbient() {}, syncPlayIcon() {}, showNoLyrics() {}, renderQueue() {}
   })();
@@ -1322,12 +1325,14 @@ test('updateDownloadCurrent detects already-downloaded tracks via local library 
   const dlBtn = element(), stageBtn = element(), readyIcon = element(), doneIcon = element();
   dlBtn.querySelector = sel => sel === '.ic-dl-ready' ? readyIcon : doneIcon;
   const tracks = new Map([
-    ['fav-1', { song_name: '夜航', identity: 'id-abc', pendingResolution: false }],
-    ['local-1', { song_name: '夜航', identity: 'id-abc', local: true }]
+    ['fav-1', { song_name: '夜航', identity: 'id-abc', source_id: 'A', pendingResolution: true }],
+    ['local-1', { song_name: '夜航', identity: 'id-abc', source_id: 'A', local: true, relative: 'song.mp3',
+      restore_key: 'key', file_size_bytes: 100, stream_url: '/local' }]
   ]);
   helper('updateDownloadCurrent', {
     $: id => id === '#downloadCurrent' ? dlBtn : id === '#stageDownloadBtn' ? stageBtn : null,
-    tracks, currentToken: 'fav-1', downloadedSearchTokens: new Set(), libraryQueue: ['local-1']
+    tracks, currentToken: 'fav-1', downloadedSearchTokens: new Set(), playingFile: tracks.get('local-1'),
+    findLocal: SessionState.localLookup([tracks.get('local-1')])
   })();
   assert.equal(dlBtn.classList.contains('is-downloaded'), true);
   assert.match(stageBtn.textContent, /已在本地音乐/);

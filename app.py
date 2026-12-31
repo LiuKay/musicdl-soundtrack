@@ -873,16 +873,6 @@ def _save_download_metadata(path, entry):
                     os.remove(cover_tmp)
                 except OSError:
                     pass
-    metadata_tmp = path + '.soundtrack.json.part'
-    try:
-        with open(metadata_tmp, 'w', encoding='utf-8') as fp:
-            json.dump(metadata, fp, ensure_ascii=False)
-        os.replace(metadata_tmp, path + '.soundtrack.json')
-    except OSError:
-        try:
-            os.remove(metadata_tmp)
-        except OSError:
-            pass
     try:
         SongInfoUtils.savelrctofile(
             Path(path), str(getattr(song, 'lyric', '') or ''), overwrite=True,
@@ -899,6 +889,19 @@ def _save_download_metadata(path, entry):
         )
     except Exception:
         pass
+    # Tagging may change both size and mtime. Bind the association to the final file.
+    metadata_tmp = path + '.soundtrack.json.part'
+    try:
+        stat = os.stat(path)
+        metadata['file_version'] = f'{stat.st_size}:{stat.st_mtime_ns}'
+        with open(metadata_tmp, 'w', encoding='utf-8') as fp:
+            json.dump(metadata, fp, ensure_ascii=False)
+        os.replace(metadata_tmp, path + '.soundtrack.json')
+    except OSError:
+        try:
+            os.remove(metadata_tmp)
+        except OSError:
+            pass
 
 
 def _existing_sidecar(path, suffix):
@@ -930,6 +933,14 @@ def _read_download_metadata(path):
             metadata = json.load(fp)
         if not isinstance(metadata, dict):
             return {}
+        stat = os.stat(path)
+        if 'file_version' in metadata:
+            if metadata['file_version'] != f'{stat.st_size}:{stat.st_mtime_ns}':
+                return {}
+        elif stat.st_mtime_ns > os.stat(metadata_path).st_mtime_ns:
+            # Legacy sidecars lack a version. Keep display metadata, but don't
+            # automatically play a newer file under the old recording's identity.
+            metadata.pop('source', None)
         return {key: value for key, value in metadata.items() if isinstance(value, str)}
     except (OSError, ValueError):
         return {}
@@ -1374,6 +1385,10 @@ def _set_download_concurrency(value):
     return value
 
 
+def _restore_key(root, relative, stat):
+    return hashlib.sha256(json.dumps([root, relative, stat.st_size, stat.st_mtime_ns]).encode()).hexdigest()
+
+
 def _library_tracks(include_lyrics=True):
     root = os.path.abspath(DOWNLOAD_DIR)
     tracks = []
@@ -1414,9 +1429,8 @@ def _library_tracks(include_lyrics=True):
                 'file_size_bytes': stat.st_size,
                 'modified': stat.st_mtime,
                 'relative': relative,
-                'restore_key': hashlib.sha256(json.dumps([
-                    str(Path(root).resolve()), relative, stat.st_size, stat.st_mtime_ns,
-                ]).encode()).hexdigest(),
+                'restore_key': _restore_key(str(Path(root).resolve()), relative, stat),
+                'source_id': metadata.get('source', ''),
                 'has_cover': bool(_existing_download_cover(path, metadata)),
                 'local': True,
                 'identity': metadata.get('identity', ''),
@@ -1475,7 +1489,7 @@ def api_sources():
 @app.route('/api/version')
 def api_version():
     if request.args.get('check') == '1':
-        return jsonify(releases.check_update())
+        return jsonify(releases.check_update(refresh=request.args.get('refresh') == '1'))
     return jsonify({'current': VERSION, 'releases_url': releases.RELEASES_URL})
 
 
@@ -1915,7 +1929,7 @@ def api_delete_library_file(relative):
         expected = request.headers.get('If-Match')
         try:
             stat = os.stat(path)
-            current = hashlib.sha256(json.dumps([root, relative, stat.st_size, stat.st_mtime_ns]).encode()).hexdigest()
+            current = _restore_key(root, relative, stat)
             if expected and expected != current:
                 return jsonify({'error': '文件或下载目录已改变，请刷新本地音乐后重试'}), 409
             companions = [path + '.soundtrack.json', path + '.soundtrack.cover']
@@ -1952,7 +1966,10 @@ def api_library_file(relative):
     try:
         if os.path.commonpath((root, path)) != root or not os.path.isfile(path):
             return '', 404
-    except ValueError:
+        expected = request.args.get('version')
+        if expected is not None and expected != _restore_key(root, relative, os.stat(path)):
+            return '', 409
+    except (OSError, ValueError):
         return '', 404
     return send_file(
         path, conditional=True,

@@ -9,6 +9,9 @@ const tracks = new Map();          // token -> payload
 let queue = [];                    // ordered tokens (play order)
 let activeQueue = [];              // independent from search results
 let libraryQueue = [];
+let libraryReady;
+let findLocal = SessionState.localLookup([]);
+let playingFile = null; // Playback location only. The queue retains the original favorite.
 let libraryRequestId = 0;
 let libraryLoaded = false;
 let libraryLoading = false;
@@ -378,7 +381,15 @@ async function openLibrary() {
   await loadLibrary();
 }
 $('#libraryButton').onclick = $('#openLocalLibrary').onclick = openLibrary;
-$('#settingsButton').onclick = () => { setView('settings'); $('#settingsTitle').focus(); };
+$('#settingsButton').onclick = () => {
+  setView('settings');
+  if ($('#updateDot').hidden) $('#settingsTitle').focus();
+  else {
+    const action = $('#updateDownload').hidden ? $('#releaseLink') : $('#updateDownload');
+    action.focus();
+    action.scrollIntoView({ block: 'center' });
+  }
+};
 
 /* Favorites retain metadata, while playback reuses exact-identity resolution. */
 function updateFavoriteCurrent() {
@@ -516,7 +527,10 @@ function renderFavorites() {
   const state = currentCollection(favorites);
   const selectedId = playlistId;
   const query = $('#favoritesSearch').value.trim();
-  const list = $('#favoritesList'), items = filteredFavorites(state.items);
+  const localOnly = $('#favoritesLocalOnly').checked;
+  const list = $('#favoritesList');
+  const available = state.items.filter(item => findLocal(item));
+  const items = filteredFavorites(localOnly ? available : state.items);
   const favKeys = new Set(favorites.items.map(FavoritesState.key));
   const membership = new Map();
   if (selectedId === '*') {
@@ -528,14 +542,15 @@ function renderFavorites() {
       }
     }
   }
-  if ($('#clearFavoritesFilter')) $('#clearFavoritesFilter').hidden = !query;
+  $('#clearFavoritesFilter').hidden = !query && !localOnly;
   // Preserve a focused row action when another tab updates the collection.
   const focused = document.activeElement?.closest('#favoritesList button');
   const focusedKey = focused?.dataset.favoriteKey, action = focused?.dataset.action;
   list.replaceChildren();
   $('#favoritesError').hidden = !state.error;
   $('#favoritesError').textContent = state.error || '';
-  $('#favoritesCount').textContent = `${items.length} / ${state.items.length} 首 · ${selectedId ? '按加入顺序' : '最近收藏在前'}`;
+  const status = libraryErrorMessage ? '本地状态未更新' : !libraryLoaded ? '正在读取本地音乐…' : `${available.length} 首本地可用`;
+  $('#favoritesCount').textContent = `${items.length} / ${state.items.length} 首 · ${status}`;
   $('#playFavorites').disabled = !items.length;
   $('#playFavorites').onclick = () => playFavorites(items);
   const fragment = document.createDocumentFragment();
@@ -554,11 +569,17 @@ function renderFavorites() {
     name.textContent = item.song_name;
     const detail = document.createElement('small');
     const badge = document.createElement('span');
-    badge.className = 'badge-pill ' + (String(item.ext || '').toLowerCase() === 'flac' ? 'badge-lossless' : 'badge-quality');
-    badge.textContent = (item.ext || 'AUDIO').toUpperCase();
+    const local = findLocal(item);
+    const format = (local?.ext || item.ext || 'audio').toUpperCase();
+    badge.className = 'badge-pill ' + (format === 'FLAC' ? 'badge-lossless' : 'badge-quality');
+    badge.textContent = format;
+    const availability = document.createElement('span');
+    availability.className = local ? 'local-available' : '';
+    availability.textContent = local ? '✓ 本地可用' : !libraryLoaded || libraryErrorMessage ? '本地待确认'
+      : item.local ? '文件已更改或移走' : '需联网';
     const info = document.createElement('span');
     info.textContent = [item.singers, item.album, item.local ? '本地文件' : (sources.find(source => source.id === item.source_id)?.label || item.source_id)].filter(Boolean).join(' · ');
-    detail.append(badge, info);
+    detail.append(badge, availability, info);
     if (selectedId === '*' && membership.has(itemKey)) {
       const tags = document.createElement('span');
       tags.className = 'playlist-tags';
@@ -601,7 +622,7 @@ function renderFavorites() {
     if (!selectedId) {
       addAction('remove', '取消收藏', '取消收藏', () => favoriteResult(FavoritesState.remove(item)));
     } else if (selectedId !== '*') {
-      if (!query && items.length > 1) {
+      if (!query && !localOnly && items.length > 1) {
         const up = addAction('up', '上移', '上移', () => {
           const result = PlaylistState.change('move', selectedId, '', [item, -1]);
           if (result.error) toast(result.error); else renderFavorites();
@@ -625,7 +646,9 @@ function renderFavorites() {
   if (typeof syncNavCounts === 'function') syncNavCounts();
   if (!items.length) {
     const empty = document.createElement('li'); empty.className = 'dl-empty';
-    empty.textContent = state.error ? '暂不可用，原记录仍保留' : state.items.length ? '没有匹配的歌曲，试试其他关键词'
+    empty.textContent = state.error ? '暂不可用，原记录仍保留'
+      : localOnly && !available.length ? (libraryErrorMessage || (libraryLoaded ? '没有本地可用的歌曲，清除筛选可查看全部歌曲。' : '正在读取本地音乐…'))
+      : state.items.length ? '没有匹配的歌曲，试试其他关键词'
       : selectedId ? '在搜索结果或收藏中选择「加入歌单」来添加歌曲。' : '还没有收藏。在搜索结果勾选歌曲后点击「收藏所选」。';
     list.append(empty);
   }
@@ -640,7 +663,9 @@ $('#playlistPicker').onchange = event => selectPlaylist(event.target.value);
 $('#playlistCreate').onclick = () => openPlaylistDialog('create');
 $('#playlistRename').onclick = () => openPlaylistDialog('rename');
 $('#playlistDelete').onclick = () => openPlaylistDialog('delete');
+$('#favoritesLocalOnly').onchange = renderFavorites;
 $('#clearFavoritesFilter').onclick = () => {
+  $('#favoritesLocalOnly').checked = false;
   $('#favoritesSearch').value = '';
   if (document.body.dataset.view === 'favorites') $('#searchInput').value = '';
   renderFavorites();
@@ -1177,18 +1202,33 @@ async function play(token, playQueue = null, refresh = false) {
   audio.load();
   saveSession();
   t.resolveError = '';
-  showNowPlaying(token, t);
+  playingFile = null;
   showNoLyrics();
   renderQueue();
-  if (t.local || t.pendingResolution || refresh) {
+  if (!libraryLoaded && libraryLoading) {
+    playbackController = new AbortController();
+    syncPlayIcon(true);
+    while (libraryLoading && requestId === playbackRequest) await libraryReady;
+    if (requestId !== playbackRequest) return;
+    playbackController = null;
+  }
+  // Retry a failed local stream through the original source at most once.
+  playingFile = refresh ? null : findLocal(t);
+  if (t.local && !playingFile) {
+    t.resolveError = '文件已更改或移走，请从本地音乐重新选择';
+    showNowPlaying(token, t);
+    syncPlayIcon(false); toast(t.resolveError); renderQueue();
+    return;
+  }
+  if (!playingFile && (t.pendingResolution || refresh)) {
     t.pendingResolution = true;
+    showNowPlaying(token, t);
     const controller = new AbortController();
     playbackController = controller;
     $('#npArtist').textContent = '正在重新连接…';
     syncPlayIcon(true);
     try {
-      const resolved = await (t.local ? SessionState.resolveLocal(t, controller.signal)
-        : SessionState.resolveRemote(t, controller.signal));
+      const resolved = await SessionState.resolveRemote(t, controller.signal);
       if (requestId !== playbackRequest) return;
       Object.assign(t, resolved, { token, playback_token: resolved.token, pendingResolution: false });
     } catch (error) {
@@ -1203,18 +1243,19 @@ async function play(token, playQueue = null, refresh = false) {
       if (requestId === playbackRequest) playbackController = null;
     }
   }
-  showNowPlaying(token, t);
+  showNowPlaying(token, playingFile || t);
   const cacheQuery = cacheToggle.checked
     ? `?cache=1&cache_max_mb=${cacheLimit.value}`
     : '';
-  audio.src = t.stream_url || `/api/stream/${t.playback_token || token}${cacheQuery}`;
+  audio.src = playingFile ? `${playingFile.stream_url}?version=${encodeURIComponent(playingFile.restore_key)}`
+    : `/api/stream/${t.playback_token || token}${cacheQuery}`;
   audio.play().catch(error => {
     if (requestId === playbackRequest && error.name !== 'AbortError' && !audio.error) {
       syncPlayIcon(false);
       toast('请点击播放继续');
     }
   });
-  if (t.local) showLyrics(t.lyric);
+  if (playingFile) showLyrics(playingFile.lyric);
   else loadLyrics(token, t.playback_token || token);
   renderQueue();
 }
@@ -1223,7 +1264,7 @@ function updateDownloadCurrent() {
   const dlBtn = $('#downloadCurrent'), stageBtn = $('#stageDownloadBtn');
   if (!dlBtn) return;
   const track = tracks.get(currentToken);
-  if (!track || track.pendingResolution) {
+  if (!track || (track.pendingResolution && !playingFile)) {
     dlBtn.disabled = true;
     dlBtn.classList.remove('is-downloaded');
     dlBtn.querySelector('.ic-dl-ready')?.removeAttribute('hidden');
@@ -1233,11 +1274,7 @@ function updateDownloadCurrent() {
     return;
   }
   const activeToken = track.playback_token || currentToken;
-  const inLocalLibrary = Boolean(
-    typeof libraryQueue !== 'undefined' && track.identity
-    && libraryQueue.some(tok => tracks.get(tok)?.identity === track.identity)
-  );
-  const saved = Boolean(track.local || inLocalLibrary || downloadedSearchTokens.has(currentToken) || downloadedSearchTokens.has(activeToken));
+  const saved = Boolean(track.local || findLocal(track) || downloadedSearchTokens.has(currentToken) || downloadedSearchTokens.has(activeToken));
   dlBtn.disabled = false;
   dlBtn.classList.toggle('is-downloaded', saved);
   dlBtn.querySelector('.ic-dl-ready')?.toggleAttribute('hidden', saved);
@@ -1322,7 +1359,8 @@ function showNowPlaying(token, t) {
   document.querySelectorAll('.row.playing,.library-item.playing,.favorite-item.playing').forEach(r => r.classList.remove('playing'));
   const row = document.querySelector(`[data-token="${token}"]`);
   if (row) row.classList.add('playing');
-  const activeFavKey = typeof FavoritesState === 'object' ? FavoritesState.key(t) : '';
+  if (t.local && t.token && t.token !== token) document.querySelector(`[data-token="${t.token}"]`)?.classList.add('playing');
+  const activeFavKey = typeof FavoritesState === 'object' ? FavoritesState.key(tracks.get(token)) : '';
   if (activeFavKey) {
     document.querySelectorAll('.favorite-item').forEach(item => {
       if (item.dataset.favoriteKey === activeFavKey) item.classList.add('playing');
@@ -1441,7 +1479,7 @@ $('#playBtn').onclick = () => {
     $('#npArtist').textContent = tracks.get(currentToken)?.singers || '';
     return;
   }
-  if (!audio.getAttribute('src') || tracks.get(currentToken)?.pendingResolution) { play(currentToken); return; }
+  if (!audio.getAttribute('src') || (!playingFile && tracks.get(currentToken)?.pendingResolution)) { play(currentToken); return; }
   if (audio.paused) { if (audioCtx?.state === 'suspended') audioCtx.resume(); audio.play().catch(() => toast('无法播放该曲目')); }
   else audio.pause();
 };
@@ -1452,7 +1490,7 @@ $('#downloadCurrent').onclick = $('#stageDownloadBtn').onclick = () => {
   const track = tracks.get(currentToken);
   if (!track) return;
   const activeToken = track.playback_token || currentToken;
-  const inLocal = Boolean(track.local || (track.identity && libraryQueue.some(tok => tracks.get(tok)?.identity === track.identity)));
+  const inLocal = Boolean(track.local || findLocal(track));
   if (inLocal) { setPanel(null); openLibrary(); return; }
   if (!tracks.has(activeToken)) tracks.set(activeToken, track);
   requestDownload(activeToken, $('#downloadCurrent'));
@@ -1463,6 +1501,10 @@ audio.addEventListener('pause', () => { syncPlayIcon(Boolean(playbackController)
 audio.addEventListener('error', () => {
   const t = tracks.get(currentToken);
   if (!t || !audio.error || !audio.getAttribute('src') || playbackController) return;
+  if (playingFile) {
+    playingFile = null;
+    loadLibrary();
+  }
   if (!t.local && !refreshAttempted) {
     refreshAttempted = true;
     play(currentToken, null, true);
@@ -1665,14 +1707,15 @@ function showLyrics(lyric) {
 }
 
 async function loadLyrics(token, playbackToken = token) {
+  const requestId = playbackRequest;
   lyricLines = []; lyricActive = -1;
   const scroll = $('#lyricsScroll');
   scroll.innerHTML = '<div class="empty">加载歌词…</div>';
   try {
     const { lyric } = await fetch(`/api/lyric/${playbackToken}`).then(r => r.json());
-    if (currentToken === token) showLyrics(lyric);
+    if (currentToken === token && requestId === playbackRequest) showLyrics(lyric);
   } catch {
-    if (currentToken === token) scroll.innerHTML = '<div class="empty">暂无歌词</div>';
+    if (currentToken === token && requestId === playbackRequest) scroll.innerHTML = '<div class="empty">暂无歌词</div>';
   }
 }
 function parseLRC(text) {
@@ -1804,7 +1847,12 @@ const toggleDownloadsDrawer = () => {
 fab.onclick = toggleDownloadsDrawer;
 if ($('#mobileDownloadsButton')) $('#mobileDownloadsButton').onclick = toggleDownloadsDrawer;
 
-async function loadLibrary() {
+function loadLibrary() {
+  libraryReady = readLibrary();
+  return libraryReady;
+}
+
+async function readLibrary() {
   const requestId = ++libraryRequestId;
   libraryLoading = true;
   $('#refreshLibrary').disabled = true;
@@ -1831,6 +1879,7 @@ async function loadLibrary() {
       tracks.set(t.token, t);
       libraryQueue.push(t.token);
     });
+    findLocal = SessionState.localLookup(data.tracks);
     libraryLoaded = true;
     libraryErrorMessage = '';
     renderQueue();
@@ -1844,12 +1893,14 @@ async function loadLibrary() {
       libraryLoading = false;
       $('#refreshLibrary').disabled = false;
       renderLibrary();
+      if (document.body.dataset.view === 'favorites') renderFavorites();
     }
   }
 }
 
 function reconcileLocalQueue(items) {
   const keys = new Set(items.map(t => `${t.relative}\n${t.restore_key}`));
+  if (playingFile && !keys.has(`${playingFile.relative}\n${playingFile.restore_key}`)) clearLocalPlayback();
   for (const [token, t] of tracks) {
     if (!t.local || keys.has(`${t.relative}\n${t.restore_key}`)) continue;
     if (currentToken === token) clearLocalPlayback();
@@ -1904,7 +1955,7 @@ function renderLibrary() {
   }
   visible.forEach(t => {
       const li = document.createElement('li');
-      li.className = 'library-item' + (desktopReady ? ' desktop' : '') + (currentToken === t.token ? ' playing' : '');
+      li.className = 'library-item' + (desktopReady ? ' desktop' : '') + (currentToken === t.token || playingFile?.token === t.token ? ' playing' : '');
       li.dataset.token = t.token;
       const extText = String(t.ext || '').toUpperCase();
       const isFlac = extText === 'FLAC';
@@ -1954,7 +2005,7 @@ function renderLibrary() {
         button.disabled = true;
         try {
           const playing = tracks.get(currentToken);
-          if (playing?.local && playing.relative === t.relative) clearLocalPlayback();
+          if (playingFile?.relative === t.relative || (playing?.local && playing.relative === t.relative)) clearLocalPlayback();
           const response = await fetch(t.delete_url, { method: 'DELETE', headers: { 'If-Match': t.restore_key } });
           const result = response.status === 204 ? {} : await response.json();
           if (!response.ok) throw new Error(result.error || '无法移至废纸篓，文件已保留');
@@ -1993,8 +2044,11 @@ function clearLocalPlayback() {
   cancelPlaybackRequest();
   pendingResume = null;
   mediaControls.clear();
-  activeQueue = activeQueue.filter(token => token !== currentToken);
-  shuffleOrder = shuffleOrder.filter(token => token !== currentToken);
+  if (tracks.get(currentToken)?.local) {
+    activeQueue = activeQueue.filter(token => token !== currentToken);
+    shuffleOrder = shuffleOrder.filter(token => token !== currentToken);
+  }
+  playingFile = null;
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
@@ -2032,7 +2086,8 @@ function clearLocalPlayback() {
 
 function invalidateLibrary() {
   ++libraryRequestId; // Ignore any response started against the previous directory.
-  if (tracks.get(currentToken)?.local) clearLocalPlayback();
+  if (playingFile || tracks.get(currentToken)?.local) clearLocalPlayback();
+  findLocal = SessionState.localLookup([]);
   const local = new Set([...tracks].filter(([, t]) => t.local).map(([token]) => token));
   activeQueue = activeQueue.filter(token => !local.has(token));
   shuffleOrder = shuffleOrder.filter(token => !local.has(token));
@@ -2843,26 +2898,43 @@ let updateChecking = false;
 const autoUpdate = $('#autoUpdate');
 autoUpdate.checked = readPreference('soundtrack-auto-update') !== '0';
 autoUpdate.onchange = () => writePreference('soundtrack-auto-update', autoUpdate.checked ? '1' : '0');
-async function checkForUpdate(check = true) {
+async function checkForUpdate(check = true, refresh = false) {
   if (updateChecking) return;
   updateChecking = true;
   $('#checkUpdate').disabled = true;
   $('#updateStatus').textContent = check ? '正在检查更新…' : '正在读取版本…';
+  const download = $('#updateDownload'), release = $('#releaseLink');
+  const releasesUrl = 'https://github.com/LiuKay/musicdl-soundtrack/releases';
+  let data = {};
   try {
-    const response = await fetch('/api/version' + (check ? '?check=1' : ''), { signal: AbortSignal.timeout(15000) });
+    const query = check ? (refresh ? '?check=1&refresh=1' : '?check=1') : '';
+    const response = await fetch('/api/version' + query, { signal: AbortSignal.timeout(15000), cache: 'no-store' });
     if (!response.ok) throw Error();
-    const data = await response.json();
+    data = await response.json();
+    if (!data?.current) throw Error();
     $('#appVersion').textContent = `v${data.current}`;
-    $('#updateDot').hidden = data.status !== 'available';
-    $('#updateStatus').textContent = data.status === 'available' ? `新版本 v${data.latest} 已发布，当前为 v${data.current}。`
-      : data.status === 'current' ? '已是最新正式版本。'
-      : data.status === 'unavailable' ? '暂时无法检查更新，请稍后重试或前往发布页。' : '可手动检查更新。';
-    if (data.status === 'available') toast(`声轨 v${data.latest} 已发布，可在设置中查看`);
   } catch {
-    $('#updateStatus').textContent = '暂时无法检查更新，请稍后重试或前往发布页。';
-  } finally { updateChecking = false; $('#checkUpdate').disabled = false; }
+    data = { status: 'unavailable' };
+  } finally {
+    updateChecking = false;
+    $('#checkUpdate').disabled = false;
+  }
+  const available = data.status === 'available';
+  $('#updateDot').hidden = !available;
+  $('#settingsButton').setAttribute('aria-label', available ? `偏好设置，有新版 v${data.latest}` : '偏好设置');
+  release.href = available && data.url ? data.url : releasesUrl;
+  release.textContent = available ? '查看更新说明 ↗' : '前往发布页 ↗';
+  download.hidden = $('#updateHelp').hidden = !(available && data.download_url);
+  if (!download.hidden) {
+    download.href = data.download_url;
+    download.textContent = `下载 ${data.platform} 版 ↗`;
+  } else download.removeAttribute('href');
+  $('#updateStatus').textContent = available ? `发现新版本 v${data.latest}，当前为 v${data.current}。`
+    : data.status === 'current' ? '已是最新版本。'
+    : data.status === 'unavailable' ? '暂时无法检查更新，请稍后重试或前往发布页。' : '可手动检查更新。';
+  if (available) toast(`声轨 v${data.latest} 已发布，可在偏好设置中查看`);
 }
-$('#checkUpdate').onclick = () => checkForUpdate();
+$('#checkUpdate').onclick = () => checkForUpdate(true, true);
 
 /* ------------------------------------------------------------------ */
 /* color-scheme preference (system / light / dark)                     */

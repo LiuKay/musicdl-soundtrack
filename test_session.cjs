@@ -83,14 +83,26 @@ test('missing identity, source failure, no match and cancellation are recoverabl
     assert.equal(r.es.closed, true);
   }
 });
-test('local restore rejects a same-name file in another directory or replaced file', async () => {
-  const original = { local: true, relative: 'A/song.mp3', restore_key: 'old' };
-  for (const restore_key of ['new-root', 'changed-file', 'old']) {
-    const s = session({ fetch: async () => ({ ok: true, json: async () => ({ tracks: [{ ...original, restore_key, token: 'fresh' }] }) }) });
-    const pending = s.resolveLocal(original, new AbortController().signal);
-    if (restore_key === 'old') assert.equal((await pending).token, 'fresh');
-    else await assert.rejects(pending, /更改或移走/);
+const local = { local: true, relative: 'A/song.mp3', restore_key: 'old', source_id: 'A', identity: track.identity,
+  token: 'local-1', file_size_bytes: 200, ext: 'mp3', stream_url: '/api/library/file/A/song.mp3', lyric: 'local lyric' };
+
+test('lookup checks local file versions and only associates exact source and recording identities', () => {
+  const lookup = session().localLookup([local]);
+  assert.equal(lookup(local), local);
+  assert.equal(lookup({ ...local, restore_key: 'changed' }), null);
+  assert.equal(lookup({ ...local, relative: 'B/song.mp3' }), null);
+  assert.equal(lookup(track), local);
+  for (const patch of [{ identity: 'studio' }, { source_id: 'B' }, { identity: '' }, { source_id: '' }]) {
+    assert.equal(lookup({ ...track, ...patch }), null);
   }
+  assert.equal(session().localLookup([{ ...local, file_size_bytes: 0 }])(track), null);
+});
+
+test('lookup prefers the original format, then the newest copy of that format', () => {
+  const flac = { ...local, relative: 'A/song.flac', ext: 'flac' };
+  const lookup = session().localLookup([local, flac, { ...flac, relative: 'old.flac' }]);
+  assert.equal(lookup({ ...track, ext: 'flac' }), flac);
+  assert.equal(lookup({ ...track, ext: 'mp3' }), local);
 });
 
 function appFunctions(names, context) {
@@ -112,19 +124,92 @@ test('restoring retains order, current selection and modes without autoplay or n
   assert.equal(ctx.repeatMode, 'all');
   assert.equal(ctx.tracks.get('saved-1').pendingResolution, true);
 });
-test('switching or cancelling during resolution cannot start the old song', async () => {
-  const deferred = [];
+function playerContext(resolveRemote, files = []) {
   const played = [];
-  const ctx = appFunctions(['cancelPlaybackRequest', 'play'], {
+  return appFunctions(['cancelPlaybackRequest', 'play'], {
+    libraryLoaded: true, libraryLoading: false, playingFile: null, findLocal: session().localLookup(files), played,
     playbackRequest: 0, playbackController: null, currentToken: null, refreshAttempted: false,
     pendingResume: null, rememberPosition: { checked: true }, saveSession() {},
     tracks: new Map(['a', 'b'].map(token => [token, { ...track, token, pendingResolution: true }])),
     activeQueue: ['a', 'b'], queue: ['a', 'b'], shuffleOrder: ['a', 'b'],
-    AbortController, SessionState: { resolveRemote: () => new Promise(resolve => deferred.push(resolve)) },
+    AbortController, SessionState: { resolveRemote },
     audio: { pause() {}, removeAttribute() {}, load() {}, play() { played.push(this.src); return Promise.resolve(); } },
     audioCtx: { state: 'running' }, ensureAudioGraph() {}, cacheToggle: { checked: false },
-    showNowPlaying() {}, showNoLyrics() {}, renderQueue() {}, loadLyrics() {}, syncPlayIcon() {}, $: () => ({}), toast() {}
+    showNowPlaying() {}, showNoLyrics() {}, showLyrics() {}, renderQueue() {}, loadLyrics() {}, syncPlayIcon() {}, $: () => ({}), toast() {}
   });
+}
+
+test('offline playback waits for the library and preserves remote queue and favorite identity', async () => {
+  const ctx = playerContext(() => assert.fail('unexpected search'));
+  ctx.libraryLoaded = false;
+  ctx.libraryLoading = true;
+  ctx.libraryReady = Promise.resolve().then(() => {
+    ctx.findLocal = session().localLookup([local]);
+    ctx.libraryLoading = false;
+  });
+  let lyric;
+  ctx.showLyrics = text => { lyric = text; };
+  await ctx.play('a');
+  assert.equal(lyric, local.lyric);
+  assert.deepEqual(ctx.played, [`${local.stream_url}?version=old`]);
+  assert.equal(ctx.playingFile, local);
+  const item = ctx.tracks.get('a');
+  assert.equal(item.local, undefined);
+  assert.equal(item.source_id, track.source_id);
+  assert.equal(item.identity, track.identity);
+  assert.equal(item.relative, undefined);
+  assert.equal(item.playback_token, undefined);
+  ctx.findLocal = session().localLookup([]);
+  ctx.SessionState.resolveRemote = async () => ({ ...track, token: 'reconnected' });
+  await ctx.play('a');
+  assert.equal(ctx.played.at(-1), '/api/stream/reconnected');
+});
+
+test('search playback uses a local copy, retry bypasses the broken file, stale local favorites never search', async () => {
+  let searches = 0;
+  const ctx = playerContext(async () => { searches++; return { ...track, token: 'fresh' }; }, [local]);
+  ctx.tracks.get('a').pendingResolution = false;
+  await ctx.play('a');
+  assert.equal(ctx.playingFile, local);
+  await ctx.play('a', null, true);
+  assert.equal(ctx.played.at(-1), '/api/stream/fresh');
+  ctx.tracks.set('b', { ...local, restore_key: 'replaced' });
+  await ctx.play('b');
+  assert.match(ctx.tracks.get('b').resolveError, /更改或移走/);
+  assert.equal(searches, 1);
+  assert.equal(ctx.played.length, 2);
+});
+
+test('cancelling during initial library load never starts a stale local file or a remote lookup', async () => {
+  const ctx = playerContext(() => assert.fail('unexpected search'), [local]);
+  ctx.libraryLoaded = false;
+  ctx.libraryLoading = true;
+  let finish;
+  ctx.libraryReady = new Promise(resolve => { finish = resolve; });
+  const pending = ctx.play('a');
+  ctx.cancelPlaybackRequest();
+  finish();
+  await pending;
+  assert.equal(ctx.played.length, 0);
+});
+
+test('removing a linked file stops local audio but retains the original remote queue entry', () => {
+  const ctx = appFunctions(['reconcileLocalQueue'], {
+    tracks: new Map([['remote', track], ['local', local]]), activeQueue: ['remote', 'local'],
+    shuffleOrder: ['local', 'remote'], currentToken: 'remote', playingFile: local, stopped: false
+  });
+  vm.runInContext('function clearLocalPlayback() { stopped = true; currentToken = null; }', ctx);
+  ctx.reconcileLocalQueue([]);
+  assert.equal(ctx.stopped, true);
+  assert.deepEqual(plain(ctx.activeQueue), ['remote']);
+  assert.deepEqual(plain(ctx.shuffleOrder), ['remote']);
+  assert.equal(ctx.tracks.get('remote'), track);
+});
+
+test('switching or cancelling during resolution cannot start the old song', async () => {
+  const deferred = [];
+  const ctx = playerContext(() => new Promise(resolve => deferred.push(resolve)));
+  const { played } = ctx;
   const first = ctx.play('a'), second = ctx.play('b');
   deferred[0]({ ...track, token: 'fresh-a' });
   await first;
@@ -143,7 +228,7 @@ test('library refresh invalidates restored aliases when the file is deleted or r
     const ctx = appFunctions(['reconcileLocalQueue'], {
       tracks: new Map([['saved-0', { local: true, relative: 'song.mp3', restore_key: 'original' }],
         ['remote', track]]), activeQueue: ['saved-0', 'remote'], shuffleOrder: ['remote', 'saved-0'],
-      currentToken: 'saved-0', stopped: false
+      currentToken: 'saved-0', playingFile: null, stopped: false
     });
     vm.runInContext('function clearLocalPlayback() { stopped = true; currentToken = null; }', ctx);
     ctx.reconcileLocalQueue(items);
@@ -158,7 +243,7 @@ test('a broken remote stream refreshes once, then exposes manual recovery withou
   const calls = [];
   let handler;
   const ctx = vm.createContext({ tracks: new Map([['song', { ...track }]]), currentToken: 'song',
-    playbackController: null, refreshAttempted: false,
+    playbackController: null, refreshAttempted: false, playingFile: null,
     audio: { error: { code: 4 }, getAttribute: () => '/api/stream/expired', addEventListener: (_, fn) => { handler = fn; } },
     play: (...args) => calls.push(args), syncPlayIcon() {}, toast() {}, renderQueue() {}
   });

@@ -244,6 +244,7 @@ try {
         <label class="inline-control">歌单
           <select id="playlistPicker" aria-label="切换歌单"></select>
         </label>
+        <label class="filter-pill"><input id="favoritesLocalOnly" type="checkbox"><span>仅本地可用</span></label>
         <button type="button" id="playlistCreate" class="neutral-btn">＋ 新建歌单</button>
         <button type="button" id="playlistRename" class="neutral-btn" hidden>重命名</button>
         <button type="button" id="playlistDelete" class="neutral-btn" hidden>删除歌单</button>
@@ -252,7 +253,7 @@ try {
         <button type="button" id="importPlaylists" class="neutral-btn">导入备份</button>
         <input id="importPlaylistsInput" type="file" accept="application/json,.json" hidden>
       </div>
-      <p class="library-directory">仅保存在当前浏览器或桌面应用中，不会自动下载。</p>
+      <p class="library-directory">优先播放本地同版本文件。收藏和歌单仅保存在本机，不会自动下载。</p>
       <input id="favoritesSearch" type="search" hidden aria-hidden="true" tabindex="-1" autocomplete="off">
     </div>
 
@@ -329,10 +330,12 @@ try {
           <input id="autoUpdate" type="checkbox" checked>
         </label>
         <p id="updateStatus" class="setting-note" role="status">正在读取版本…</p>
-        <div class="settings-actions">
+        <div class="settings-actions update-actions">
+          <a id="updateDownload" href="https://github.com/LiuKay/musicdl-soundtrack/releases" target="_blank" rel="noopener noreferrer" hidden>下载新版 ↗</a>
           <button id="checkUpdate" class="neutral-btn" type="button">检查更新</button>
           <a id="releaseLink" href="https://github.com/LiuKay/musicdl-soundtrack/releases" target="_blank" rel="noopener noreferrer">前往发布页 ↗</a>
         </div>
+        <p id="updateHelp" class="setting-note" hidden>下载后退出声轨，完整解压新版安装包，再打开新版本。</p>
       </div>
     </div>
   </section>

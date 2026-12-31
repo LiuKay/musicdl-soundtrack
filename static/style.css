@@ -944,6 +944,8 @@ body:not(.audio-playing) .eq i { animation-play-state: paused; }
 .favorite-meta { min-width: 0; }
 .favorite-meta strong { display: block; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; line-height: 1.4; }
 .favorite-meta small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; margin-top: 4px; }
+.favorite-meta .local-available { color: var(--accent); font-weight: 500; }
+.playlist-tools .filter-pill { min-height: 40px; }
 .playlist-tools, .playlist-tools .inline-control { min-width: 0; max-width: 100%; }
 .playlist-tools select { min-width: 0; max-width: min(52vw, 360px); }
 .playlist-field { display: grid; gap: 6px; margin: 12px 0; font-size: 13px; }
@@ -1012,6 +1014,16 @@ body:not(.audio-playing) .eq i { animation-play-state: paused; }
 .setting-note { color: var(--muted); font-size: 12px; line-height: 1.7; margin-top: 8px; }
 .settings-actions { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
 .settings-actions a { color: var(--accent); font-size: 12px; min-height: 36px; display: inline-flex; align-items: center; text-decoration: none; font-weight: 500; }
+.update-actions { flex-wrap: wrap; gap: 8px 14px; }
+.update-actions #updateDownload {
+  min-height: 40px;
+  padding: 0 14px;
+  background: var(--accent-solid);
+  color: var(--accent-fg);
+  border-radius: var(--r-md);
+  font-size: 13px;
+  font-weight: 600;
+}
 kbd {
   font-family: var(--font);
   font-size: 11px;
