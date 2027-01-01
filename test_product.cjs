@@ -106,21 +106,43 @@ test('update UI distinguishes a new release from an unavailable check and always
   const nodes = new Map(), messages = [];
   const context = vm.createContext({
     updateChecking: false, AbortSignal, toast: text => messages.push(text),
-    $: id => { if (!nodes.has(id)) nodes.set(id, {}); return nodes.get(id); },
+    $: id => {
+      if (!nodes.has(id)) nodes.set(id, { setAttribute(k, v) { this[k] = v; }, removeAttribute(k) { delete this[k]; } });
+      return nodes.get(id);
+    },
     fetch: async url => {
       assert.equal(url, '/api/version?check=1');
       assert.equal(nodes.get('#checkUpdate').disabled, true);
-      return { ok: true, json: async () => ({ current: '0.8.0', latest: '0.9.0', status: 'available' }) };
+      return { ok: true, json: async () => ({ current: '26.12.31.1', latest: '26.12.31.2', status: 'available',
+        url: 'https://github.com/LiuKay/musicdl-soundtrack/releases/tag/v26.12.31.2', platform: 'Windows',
+        download_url: 'https://github.com/LiuKay/musicdl-soundtrack/releases/download/v26.12.31.2/Soundtrack-Windows-v26.12.31.2.zip' }) };
     }
   });
   vm.runInContext(source.match(/async function checkForUpdate\([^]*?\n\}/)[0], context);
   await context.checkForUpdate();
   assert.equal(nodes.get('#updateDot').hidden, false);
-  assert.match(nodes.get('#updateStatus').textContent, /0.9.0/);
+  assert.match(nodes.get('#updateStatus').textContent, /26\.12\.31\.2/);
+  assert.match(nodes.get('#releaseLink').href, /tag\/v26\.12\.31\.2$/);
+  assert.match(nodes.get('#updateDownload').href, /Soundtrack-Windows-v26\.12\.31\.2\.zip$/);
+  assert.equal(nodes.get('#updateDownload').hidden, false);
+  assert.equal(nodes.get('#updateHelp').hidden, false);
   assert.equal(messages.length, 1);
   assert.equal(nodes.get('#checkUpdate').disabled, false);
+  const urls = [];
+  context.fetch = async url => {
+    urls.push(url);
+    return { ok: true, json: async () => ({ current: '26.12.31.1', latest: '26.12.31.3', status: 'available' }) };
+  };
+  await context.checkForUpdate(true, true);
+  assert.equal(nodes.get('#updateDownload').hidden, true);
+  assert.equal(nodes.get('#updateDownload').href, undefined);
+  assert.equal(nodes.get('#updateHelp').hidden, true);
+  await context.checkForUpdate(false);
+  assert.deepEqual(urls, ['/api/version?check=1&refresh=1', '/api/version']);
   context.fetch = async () => { throw Error('offline'); };
   await context.checkForUpdate();
+  assert.equal(nodes.get('#updateDot').hidden, true);
+  assert.equal(nodes.get('#releaseLink').href, 'https://github.com/LiuKay/musicdl-soundtrack/releases');
   assert.match(nodes.get('#updateStatus').textContent, /无法检查/);
   assert.doesNotMatch(nodes.get('#updateStatus').textContent, /已是最新/);
   assert.equal(nodes.get('#checkUpdate').disabled, false);

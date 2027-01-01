@@ -46,10 +46,13 @@ Sources include Migu, NetEase, Kuwo, QQ Music, Kugou, 5sing, Jamendo and Spotify
 - **What if search fails?** Retry the failed source or choose another; other results, selections and the active queue remain.
 - **Does caching replace downloads?** Cache is temporary, automatically cleaned and not guaranteed offline. Download permanent copies.
 - **How do I create a playlist?** Choose “新建歌单” in Favorites or select search results and choose “加入歌单”. Select “全部歌单 · 去重” to play across all named playlists with each version included once. [See an example](docs/playlists-desktop.png)
-- **Do favorites and queues persist?** They are saved in this browser or desktop profile. Reopening stays paused; play fetches the same recording again. Clearing site data removes these records.
-- **How do updates work?** Settings shows your version and checks stable releases. Open the release page to download/install manually. Startup checks can be disabled.
+- **Can I listen to a playlist offline?** In Favorites, select “仅本地可用” to show tracks with matching local files. [See an example](docs/local-playback.png). Playback prefers local copies of the same version. Saving a favorite does not download audio.
+- **Do favorites and queues persist?** They are saved in this browser or desktop profile. Reopening stays paused. When a local copy is unavailable, restored online tracks look up the original version again. Clearing site data removes these records.
+- **How do updates work?** Soundtrack checks for stable releases at startup by default. In Settings → About, turn off startup checks or check manually. When an update is available, open Settings to see the release notes and download a matching installer if available. Installation is manual. [See an example](docs/update-check.png). Versions through v0.11.0 cannot recognize four-part tags, so use [Releases](https://github.com/LiuKay/musicdl-soundtrack/releases) directly for the first upgrade.
 
 ## Development and checks
+
+Soundtrack uses [calendar versioning](docs/releasing.md#日历版本规则) in `YY.MM.DD.N` format. The daily release counter starts at 1. For example, `26.12.31.1` and `26.12.31.2` can ship on the same day, followed by `27.01.01.1` the next day. Run `python version.py` for the current version or `python version.py --next` for a suggested next version.
 
 ```bash
 make test

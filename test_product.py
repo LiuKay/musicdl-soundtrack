@@ -1,6 +1,9 @@
-import unittest
 import os
+import subprocess
+import sys
 import tempfile
+import unittest
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -9,6 +12,7 @@ import requests
 
 import app
 import releases
+import version
 
 
 class ProductMetadataTest(unittest.TestCase):
@@ -42,6 +46,32 @@ class ProductMetadataTest(unittest.TestCase):
         self.assertFalse(app._quality_payload(SimpleNamespace(duration='03:20'))['preview_suspected'])
 
 
+class CalendarVersionTest(unittest.TestCase):
+    def test_next_version_counts_releases_and_resets_each_day(self):
+        with mock.patch.object(version, 'VERSION', '26.12.30.9'):
+            self.assertEqual(version.next_version(date(2026, 12, 30)), '26.12.30.10')
+            self.assertEqual(version.next_version(date(2026, 12, 31)), '26.12.31.1')
+            self.assertEqual(version.next_version(date(2027, 1, 1)), '27.01.01.1')
+            with self.assertRaises(ValueError):
+                version.next_version(date(2026, 12, 29))
+
+    def test_release_tag_must_match_the_app_version(self):
+        command = [sys.executable, version.__file__, '--check-tag']
+        match = subprocess.run(command + ['v' + version.VERSION], capture_output=True, text=True, check=True)
+        self.assertEqual(match.stdout.strip(), version.VERSION)
+        mismatch = subprocess.run(command + ['v0.11.0'], capture_output=True, text=True)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn('Expected v' + version.VERSION, mismatch.stderr)
+
+    def test_calendar_versions_require_real_dates_and_positive_daily_numbers(self):
+        self.assertEqual(version.version_parts('v28.02.29.1'), (2028, 2, 29, 1))
+        self.assertEqual(version.version_parts('26.12.31.2'), (2026, 12, 31, 2))
+        for tag in ('v26.00.01.1', '26.13.01.1', '26.02.29.1', '26.04.31.1', '26.01.01.0',
+                    '26.01.01.01', '26.1.1.1', 'v26.12.31.1-beta', '26.12.31', 'v26.12.31.1\n'):
+            with self.subTest(tag=tag):
+                self.assertIsNone(version.version_parts(tag))
+
+
 class ReleaseCheckTest(unittest.TestCase):
     def setUp(self):
         self.cache = mock.patch.multiple(releases, _cached=None, _expires=0, VERSION='0.8.0')
@@ -61,9 +91,20 @@ class ReleaseCheckTest(unittest.TestCase):
             self.assertFalse(get.call_args.kwargs['allow_redirects'])
             self.assertEqual(get.call_args.args, (releases.API_URL,))
 
+    def test_calendar_update_checks_cover_legacy_daily_and_year_boundaries(self):
+        for current, tag, status in [
+                ('0.11.0', 'v26.12.31.1', 'available'), ('26.12.31.1', 'v0.11.0', 'current'),
+                ('26.12.30.9', 'v26.12.30.10', 'available'), ('26.12.30.10', 'v26.12.31.1', 'available'),
+                ('26.12.31.2', 'v26.12.31.1', 'current'), ('26.12.31.2', 'v27.01.01.1', 'available'),
+                ('27.01.01.1', 'v27.01.01.1', 'current'), ('26.12.31.1', 'v26.13.01.1', 'unavailable')]:
+            with self.subTest(current=current, tag=tag), \
+                    mock.patch.multiple(releases, _cached=None, _expires=0, VERSION=current), \
+                    mock.patch.object(releases.requests, 'get', return_value=self.response(tag)):
+                self.assertEqual(releases.check_update()['status'], status)
+
     def test_unavailable_is_not_reported_as_up_to_date(self):
-        for result in [self.response('v0.8.0-beta'), self.response('v1.0.0', draft=True),
-                       self.response('v1.0.0', prerelease=True), self.response('https://evil.invalid'),
+        for result in [self.response('v26.12.31.1-beta'), self.response('v26.12.31.1', draft=True),
+                       self.response('v26.12.31.1', prerelease=True), self.response('https://evil.invalid'),
                        SimpleNamespace(status_code=429), SimpleNamespace(status_code=302)]:
             with self.subTest(result=result), mock.patch.multiple(releases, _cached=None, _expires=0), \
                     mock.patch.object(releases.requests, 'get', return_value=result):
@@ -71,6 +112,54 @@ class ReleaseCheckTest(unittest.TestCase):
         with mock.patch.multiple(releases, _cached=None, _expires=0), \
                 mock.patch.object(releases.requests, 'get', side_effect=requests.Timeout):
             self.assertEqual(releases.check_update()['status'], 'unavailable')
+
+    def test_rate_limit_fallback_only_reads_the_fixed_release_tag_redirect(self):
+        for location, status in [
+                (releases.RELEASES_URL + '/tag/v26.12.31.2', 'available'),
+                ('https://example.invalid/releases/tag/v26.12.31.2', 'unavailable'),
+                (releases.RELEASES_URL + '/tag/v26.12.31.2/extra', 'unavailable'),
+                (releases.RELEASES_URL + '/tag/v26.12.31.2-beta', 'unavailable')]:
+            responses = [SimpleNamespace(status_code=403),
+                         SimpleNamespace(status_code=302, headers={'Location': location})]
+            with self.subTest(location=location), mock.patch.object(releases.requests, 'get', side_effect=responses) as get:
+                result = releases.check_update(refresh=True)
+                self.assertEqual(result['status'], status)
+                self.assertNotIn('download_url', result)
+                self.assertEqual(get.call_count, 2)
+                self.assertEqual(get.call_args.args, (releases.RELEASES_URL + '/latest',))
+                self.assertFalse(get.call_args.kwargs['allow_redirects'])
+
+    def test_manual_refresh_finds_new_release_despite_cached_result(self):
+        client = app.app.test_client()
+        with mock.patch.object(releases, 'VERSION', '26.12.31.1'), \
+                mock.patch.object(releases.requests, 'get', side_effect=[
+                    self.response('v26.12.31.1'), self.response('v26.12.31.2')]) as get:
+            self.assertEqual(client.get('/api/version?check=1').json['status'], 'current')
+            self.assertEqual(client.get('/api/version?check=1').json['status'], 'current')
+            fresh = client.get('/api/version?check=1&refresh=1').json
+            self.assertEqual(fresh['status'], 'available')
+            self.assertEqual(fresh['latest'], '26.12.31.2')
+            self.assertEqual(client.get('/api/version?check=1').json, fresh)
+            self.assertEqual(get.call_count, 2)
+
+    def test_update_links_only_to_uploaded_platform_zip_in_fixed_repository(self):
+        tag = 'v26.12.31.2'
+        for system, machine, target in [('darwin', 'arm64', 'macOS'), ('win32', 'AMD64', 'Windows')]:
+            filename = f'Soundtrack-{target}-{tag}.zip'
+            asset = {'name': filename, 'state': 'uploaded', 'size': 123,
+                     'browser_download_url': 'https://invalid.example/other.zip'}
+            with self.subTest(system=system), mock.patch.object(releases.sys, 'platform', system), \
+                    mock.patch.object(releases.platform, 'machine', return_value=machine), \
+                    mock.patch.object(releases.requests, 'get', return_value=self.response(tag, assets=[asset])):
+                result = releases.check_update(refresh=True)
+                self.assertEqual(result['platform'], target)
+                self.assertEqual(result['download_url'], f'{releases.RELEASES_URL}/download/{tag}/{filename}')
+                for patch in [{'state': 'starter'}, {'name': 'other.zip'}, {'size': 0}]:
+                    self.assertFalse(releases._installer([{**asset, **patch}], tag))
+                with mock.patch.object(releases, 'VERSION', '26.12.31.2'):
+                    self.assertNotIn('download_url', releases.check_update(refresh=True))
+        with mock.patch.object(releases.sys, 'platform', 'linux'):
+            self.assertFalse(releases._installer([asset], tag))
 
     def test_version_endpoint_is_local_until_check_is_requested(self):
         with mock.patch.object(releases.requests, 'get', return_value=self.response('v0.8.0')) as get:

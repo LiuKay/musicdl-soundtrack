@@ -67,13 +67,29 @@ const SessionState = (() => {
       es.onerror = () => finish(Error('连接失败，请重试'));
     });
   }
-  async function resolveLocal(track, signal) {
-    const response = await fetch('/api/library', { signal });
-    if (!response.ok) throw Error('无法读取本地音乐，请重试');
-    const data = await response.json();
-    const match = data.tracks.find(t => t.relative === track.relative && t.restore_key === track.restore_key);
-    if (!track.restore_key || !match) throw Error('文件已更改或移走，请从本地音乐重新选择');
-    return match;
+  // The library is newest first. Keep the first copy of each format, preferring
+  // the original format over a conversion of the same source recording.
+  function localLookup(items) {
+    const files = new Map(), versions = new Map();
+    const versionKey = t => JSON.stringify([t.source_id, t.identity]);
+    for (const file of items) {
+      if (!file.local || !file.relative || !file.restore_key || !file.stream_url || !file.file_size_bytes) continue;
+      files.set(file.relative, file);
+      if (!file.source_id || !file.identity) continue;
+      const key = versionKey(file);
+      if (!versions.has(key)) versions.set(key, new Map());
+      const formats = versions.get(key);
+      if (!formats.has(file.ext)) formats.set(file.ext, file);
+    }
+    return track => {
+      if (track.local) {
+        const file = files.get(track.relative);
+        return file && file.restore_key === track.restore_key ? file : null;
+      }
+      if (!track.source_id || !track.identity) return null;
+      const formats = versions.get(versionKey(track));
+      return formats?.get(track.ext) || formats?.values().next().value || null;
+    };
   }
-  return { normalize, read, write, sourceSelection, resolveRemote, resolveLocal };
+  return { normalize, read, write, sourceSelection, resolveRemote, localLookup };
 })();

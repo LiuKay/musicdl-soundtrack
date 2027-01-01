@@ -57,6 +57,33 @@ class DownloadWorkflowFixture(unittest.TestCase):
 
 
 class DownloadWorkflowTest(DownloadWorkflowFixture):
+    def test_local_playback_version_rejects_replacement_even_with_old_sidecar(self):
+        path = self.saved()
+        with mock.patch.object(app.SongInfoUtils, 'savelyricsthenwritetagstoaudio',
+                               side_effect=lambda *args, **kwargs: path.write_bytes(b'tagged file')):
+            app._save_download_metadata(str(path), self.entry)
+        item = self.client.get('/api/library').get_json()['tracks'][0]
+        self.assertEqual(item['source_id'], self.entry['source'])
+        self.assertEqual(item['identity'], app._download_identity(self.entry))
+        stream = item['stream_url'] + '?version=' + item['restore_key']
+        with self.client.get(stream, headers={'Range': 'bytes=0-2'}) as response:
+            self.assertEqual(response.status_code, 206)
+            self.assertEqual(response.data, b'tag')
+        path.write_bytes(b'another recording')
+        self.assertEqual(self.client.get(stream).status_code, 409)
+        self.assertEqual(self.client.get('/api/library').get_json()['tracks'][0]['identity'], '')
+        path.unlink()
+        self.assertEqual(self.client.get(stream).status_code, 404)
+
+    def test_legacy_sidecar_only_links_an_unchanged_file(self):
+        path = self.saved()
+        item = self.client.get('/api/library').get_json()['tracks'][0]
+        self.assertEqual(item['source_id'], self.entry['source'])
+        later = Path(str(path) + '.soundtrack.json').stat().st_mtime + 5
+        os.utime(path, (later, later))
+        item = self.client.get('/api/library').get_json()['tracks'][0]
+        self.assertFalse(item['source_id'])
+
     def test_saved_identity_survives_research_and_memory_reset(self):
         self.saved()
         self.entries.clear()

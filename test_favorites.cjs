@@ -156,6 +156,40 @@ test('favorites filtering matches combined metadata and preserves saved ordering
   assert.deepEqual(Array.from(filter(items)), [track]);
   assert.equal(items.length, 2);
 });
+test('local-only playlists combine keyword filtering with availability and play only visible originals', () => {
+  const nodes = new Map();
+  const node = () => ({ dataset: {}, children: [], append(...items) { this.children.push(...items); },
+    replaceChildren() { this.children = []; }, setAttribute() {} });
+  const $ = id => { if (!nodes.has(id)) nodes.set(id, node()); return nodes.get(id); };
+  const items = [track, { ...track, identity: 'online' }, { ...track, identity: 'other', singers: 'Other' }];
+  const calls = [];
+  const render = helper('renderFavorites', {
+    $, FavoritesState: state(), PlaylistState: { read: () => ({ lists: [] }) },
+    currentCollection: () => ({ items }), playlistId: 'commute', currentToken: null, sources: [],
+    libraryLoaded: true, libraryErrorMessage: '', document: { createElement: node, createDocumentFragment: node },
+    findLocal: item => item.identity === 'online' ? null : { ext: 'mp3' },
+    filteredFavorites: helper('filteredFavorites', { $ }), playFavorites: selected => calls.push([...selected])
+  });
+  $('#favoritesLocalOnly').checked = true;
+  $('#favoritesSearch').value = 'singer';
+  render();
+  assert.match($('#favoritesCount').textContent, /1 \/ 3 首 · 2 首本地可用/);
+  assert.equal($('#clearFavoritesFilter').hidden, false);
+  $('#playFavorites').onclick();
+  assert.deepEqual(calls[0], [track]);
+  const row = $('#favoritesList').children[0].children[0];
+  assert.equal(row.children[1].children[1].children[0].textContent, 'MP3');
+  assert.equal(track.ext, 'flac');
+  $('#favoritesSearch').value = '';
+  render();
+  $('#playFavorites').onclick();
+  assert.deepEqual(calls[1], [track, items[2]]);
+  $('#favoritesLocalOnly').checked = false;
+  render();
+  $('#playFavorites').onclick();
+  assert.deepEqual(calls[2], items);
+});
+
 test('playing favorites creates a separate queue of unresolved safe aliases and reuses pending tracks', () => {
   const tracks = new Map(), calls = [];
   const play = helper('playFavorites', { tracks, FavoritesState: state(), play: (...args) => calls.push(args) });

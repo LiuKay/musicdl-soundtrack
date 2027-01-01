@@ -32,7 +32,9 @@ setup(
             'plist': {
                 'CFBundleDisplayName': '声轨',
                 'CFBundleIdentifier': 'com.musicdl.soundtrack',
-                'CFBundleShortVersionString': VERSION,
+                # macOS uses three numeric components: YY.MM.DD and YYMM.DD.N.
+                'CFBundleShortVersionString': VERSION.rsplit('.', 1)[0],
+                'CFBundleVersion': VERSION.replace('.', '', 1),
             },
         },
     },
