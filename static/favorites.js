@@ -59,7 +59,63 @@ const FavoritesState = (() => {
     return items.length === previous.items.length ? { ...previous, removed: 0 }
       : save(items, previous, { removed: 1 });
   }
-  return { storageKey, metadata, key, read, add, remove };
+  function relink(changes) {
+    const state = read();
+    if (state.error) return state.error;
+    const items = state.items.map(t => changes.get(key(t)) || t);
+    const unique = [...new Map(items.map(t => [key(t), t])).values()];
+    return items.some((t, i) => t !== state.items[i]) ? save(unique, state, {}).error : '';
+  }
+  return { storageKey, metadata, key, read, add, remove, relink };
+})();
+
+// Album bookmarks keep release metadata only. Refresh the catalogue on open.
+const AlbumFavorites = (() => {
+  const storageKey = 'soundtrack-albums-v1';
+  const key = album => `${album.kind}:${album.id}`;
+  function metadata(album) {
+    if (album?.source !== 'migu' || !['2003', '5'].includes(album.kind)
+        || typeof album.id !== 'string' || !/^[1-9]\d{0,21}$/.test(album.id)
+        || typeof album.title !== 'string' || !album.title.trim()) return null;
+    const text = value => typeof value === 'string' ? value.slice(0, 256) : '';
+    const cover = text(album.cover);
+    return { source: 'migu', kind: album.kind, id: album.id, title: text(album.title),
+      artist: text(album.artist), date: text(album.date),
+      cover: /^\/api\/albums\/migu\/cover\/[\w/-]+(?:\.\w+)?$/.test(cover) ? cover : '' };
+  }
+  function read() {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw === null) return { items: [] };
+      const data = JSON.parse(raw);
+      if (data?.version !== 1 || !Array.isArray(data.items)) throw Error();
+      const items = data.items.map(metadata);
+      if (items.some(item => !item)) throw Error();
+      return { items };
+    } catch { return { items: [], error: '专辑收藏无法读取，原记录未改动。' }; }
+  }
+  function change(candidates, remove = false) {
+    const state = read();
+    if (state.error) return state;
+    const items = new Map(state.items.map(a => [key(a), a]));
+    const additions = [];
+    for (const value of candidates) {
+      const album = metadata(value);
+      if (!album) return { error: '专辑信息不完整。' };
+      if (remove) items.delete(key(album));
+      else if (!items.has(key(album))) {
+        items.set(key(album), album);
+        additions.push(album);
+      }
+    }
+    if (items.size === state.items.length) return { added: 0 };
+    const saved = [...additions, ...state.items.filter(a => items.has(key(a)))];
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({ version: 1, items: saved }));
+      return { added: additions.length };
+    } catch { return { error: '专辑未保存，请检查存储权限或可用空间。' }; }
+  }
+  return { storageKey, key, metadata, read, change };
 })();
 
 // Keep the original favorites key independent. Named playlists share one track
@@ -189,8 +245,11 @@ const PlaylistState = (() => {
     if (favorites.error) return { error: favorites.error };
     const playlists = read();
     if (playlists.error) return { error: playlists.error };
+    const albums = AlbumFavorites.read();
+    if (albums.error) return { error: albums.error };
     return {
       version: 1,
+      albums: albums.items,
       exported_at: new Date().toISOString(),
       favorites: favorites.items,
       playlists: playlists.lists.map(({ name, items }) => ({ name, items }))
@@ -205,6 +264,7 @@ const PlaylistState = (() => {
     }
     if (!data || typeof data !== 'object' || data.version !== 1
       || (data.favorites !== undefined && !Array.isArray(data.favorites))
+      || (data.albums !== undefined && (!Array.isArray(data.albums) || data.albums.some(a => !AlbumFavorites.metadata(a))))
       || (data.playlists !== undefined && !Array.isArray(data.playlists))) {
       return { error: '备份文件格式不受支持或已损坏。' };
     }
@@ -242,7 +302,26 @@ const PlaylistState = (() => {
         }
       }
     }
-    return { favoritesAdded, playlistsCreated, playlistsUpdated, tracksAdded, error: '' };
+    const albums = data.albums?.length ? AlbumFavorites.change(data.albums) : { added: 0 };
+    if (albums.error) return albums;
+    return { favoritesAdded, playlistsCreated, playlistsUpdated, tracksAdded, albumsAdded: albums.added, error: '' };
   }
-  return { storageKey, read, change, combined, exportBackup, importBackup };
+  function relink(changes) {
+    const state = read();
+    if (state.error) return state.error;
+    let changed = false;
+    for (const list of state.lists) {
+      const unique = new Map();
+      for (const item of list.items) {
+        const next = changes.get(key(item)) || item;
+        if (next !== item) changed = true;
+        unique.set(key(next), next);
+      }
+      list.items = [...unique.values()];
+    }
+    try { if (changed) save(state.lists); }
+    catch { return '文件已移动，歌单路径未能更新。'; }
+    return '';
+  }
+  return { storageKey, read, change, combined, exportBackup, importBackup, relink };
 })();

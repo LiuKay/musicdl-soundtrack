@@ -192,7 +192,7 @@ test('local-only playlists combine keyword filtering with availability and play 
 
 test('playing favorites creates a separate queue of unresolved safe aliases and reuses pending tracks', () => {
   const tracks = new Map(), calls = [];
-  const play = helper('playFavorites', { tracks, FavoritesState: state(), play: (...args) => calls.push(args) });
+  const play = helper('playFavorites', { tracks, FavoritesState: state(), SessionState: { albumContentId: () => '' }, play: (...args) => calls.push(args) });
   play([track, { ...track, identity: 'other' }], 1);
   assert.equal(tracks.size, 2);
   assert.equal(calls[0][0], calls[0][1][1]);
@@ -277,4 +277,25 @@ test('backup export and import merge favorites and playlists safely without leak
   assert.deepEqual(Array.from(ctx2.PlaylistState.read().lists[0].items.map(i => i.identity)), ['live-lossless', '2']);
   assert.ok(ctx2.PlaylistState.importBackup('{bad json').error);
   assert.ok(ctx2.PlaylistState.importBackup('{"version":2}').error);
+});
+
+test('album bookmarks round trip separately from songs, by source, type and release ID', () => {
+  function collections() {
+    const map = new Map();
+    return vm.runInNewContext(source + '\n({AlbumFavorites, PlaylistState})', {
+      localStorage: { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, v) }
+    });
+  }
+  const item = { source: 'migu', kind: '5', id: '600927015009000944', title: '专辑',
+    cover: 'https://SECRET', token: 'SECRET', tracks: [{ identity: 'SECRET' }] };
+  const a = collections(), b = collections();
+  assert.equal(a.AlbumFavorites.change([item, item, { ...item, kind: '2003' }]).added, 2);
+  const backup = a.PlaylistState.exportBackup();
+  assert.doesNotMatch(JSON.stringify(backup), /SECRET/);
+  assert.equal(b.PlaylistState.importBackup(backup).albumsAdded, 2);
+  assert.equal(b.PlaylistState.importBackup(backup).albumsAdded, 0);
+  assert.equal(b.PlaylistState.importBackup({ version: 1, favorites: [] }).albumsAdded, 0);
+  assert.ok(b.PlaylistState.importBackup({ version: 1, albums: [{ ...item, id: 123 }] }).error);
+  b.AlbumFavorites.change([item], true);
+  assert.deepEqual(Array.from(b.AlbumFavorites.read().items, t => t.kind), ['2003']);
 });

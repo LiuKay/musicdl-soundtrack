@@ -12,6 +12,8 @@
 
 ![soundtrack.png](docs/soundtrack.png)
 
+![专辑搜索与详情](docs/album-playback.png)
+
 截图展示当前源码，安装包功能以对应 Release 说明为准。
 
 ## 开始使用
@@ -29,6 +31,10 @@ python app.py
 ```
 
 Windows 使用 `.venv\Scripts\Activate.ps1` 激活环境。`PORT=8080 python app.py` 可更换端口。
+
+在顶部切换到「专辑」，按专辑名或歌手搜索咪咕目录。打开专辑后可以从任一曲开始播放、按碟序播放整张专辑、收藏专辑或加入歌单。播放器优先查找同一录音的本地文件，在线曲目逐首核对。[搜索示例](docs/album-search.png) · [专辑详情](docs/album-playback.png) · [使用说明](docs/usage.md#搜索专辑)
+
+在专辑详情点击「保存离线目录」，再到「本地音乐 → 专辑」查看封面、碟序和本地匹配进度。支持仅播放本地曲目，按专辑移动文件前可预览路径和冲突。[本地专辑墙](docs/local-albums.png) · [整理说明](docs/usage.md#本地专辑)
 
 ## 五步上手
 

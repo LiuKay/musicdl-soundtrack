@@ -70,10 +70,14 @@ try {
 </aside>
 
 <header class="topbar">
+  <div class="search-modes" role="group" aria-label="搜索类型">
+    <button id="songMode" type="button" aria-pressed="true" aria-controls="songView">歌曲</button>
+    <button id="albumMode" type="button" aria-pressed="false" aria-controls="albumView">专辑</button>
+  </div>
   <form class="search" id="searchForm" role="search" autocomplete="off">
     <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><line x1="16.5" y1="16.5" x2="21" y2="21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-    <label for="searchInput" class="visually-hidden">搜索歌曲、艺人或筛选当前列表</label>
-    <input id="searchInput" type="search" placeholder="搜索歌曲、艺人或专辑 (⌘K)" spellcheck="false">
+    <label for="searchInput" class="visually-hidden">搜索歌曲、艺人、专辑或筛选当前列表</label>
+    <input id="searchInput" type="search" placeholder="搜索歌曲或艺人 (⌘K)" spellcheck="false">
     <kbd class="search-kbd" aria-hidden="true">⌘K</kbd>
     <button type="submit" id="searchBtn">搜索</button>
   </form>
@@ -91,7 +95,8 @@ try {
 </header>
 
 <main class="results-wrap" id="mainContent" tabindex="-1" aria-label="主工作区">
-  <section id="searchView" aria-labelledby="pageTitle">
+  <div id="searchView">
+  <section id="songView" aria-labelledby="pageTitle">
     <!-- Converged Source Chips + Filter Pills Strip -->
     <div class="source-filter-bar" id="sourceFilterBar">
       <div class="sourcebar" aria-labelledby="sourceLabel">
@@ -177,6 +182,46 @@ try {
     </div>
   </section>
 
+  <section id="albumView" aria-label="咪咕专辑目录" hidden>
+    <div id="albumResults">
+      <div class="view-header">
+        <div class="view-title-group">
+          <h1 id="albumHeading">探索专辑</h1>
+          <span class="view-count">咪咕音乐</span>
+        </div>
+        <select id="albumSort" aria-label="已加载专辑的排序" hidden>
+          <option value="relevance">相关度</option>
+          <option value="newest">已加载 · 最新发行</option>
+          <option value="oldest">已加载 · 最早发行</option>
+        </select>
+      </div>
+      <details id="savedAlbums" class="saved-albums" hidden>
+        <summary id="savedAlbumCount">收藏的专辑</summary>
+        <ul class="album-grid" id="savedAlbumGrid" aria-label="收藏的专辑"></ul>
+      </details>
+      <div id="albumIntro" class="album-intro">
+        <div class="album-art" aria-hidden="true"><span></span></div>
+        <h2>从一张专辑开始</h2>
+        <p>输入专辑名或歌手，查看发行信息和原版曲序。</p>
+        <div class="search-suggestions">
+          <button type="button">范特西</button>
+          <button type="button">七里香</button>
+          <button type="button">陈奕迅</button>
+        </div>
+      </div>
+      <p id="albumStatus" role="status"></p>
+      <ul id="albumGrid" class="album-grid" aria-label="专辑搜索结果"></ul>
+      <button type="button" id="albumMore" class="neutral-btn" hidden>加载更多</button>
+    </div>
+    <div id="albumDetail" hidden>
+      <button id="albumBack" class="neutral-btn" type="button">← 返回专辑列表</button>
+      <p id="albumDetailStatus" role="status"></p>
+      <button type="button" id="albumRetry" class="neutral-btn" hidden>重试</button>
+      <div id="albumInfo"></div>
+    </div>
+  </section>
+  </div>
+
   <section id="libraryView" aria-labelledby="libraryTitle" hidden>
     <div class="view-header">
       <div class="view-title-group">
@@ -195,6 +240,10 @@ try {
     <div class="library-bar">
       <p class="library-directory">目录：<span id="libraryDirectory">正在读取…</span></p>
       <div class="library-toolbar">
+        <div class="search-modes" role="group" aria-label="本地音乐视图">
+          <button type="button" id="librarySongsMode" aria-pressed="true">歌曲</button>
+          <button type="button" id="libraryAlbumsMode" aria-pressed="false">专辑</button>
+        </div>
         <input id="librarySearch" type="search" hidden aria-hidden="true" tabindex="-1" autocomplete="off">
         <label class="inline-control" for="libraryFormat">
           <span>格式</span>
@@ -222,6 +271,11 @@ try {
     </div>
 
     <p class="library-error" id="libraryError" role="status" hidden></p>
+    <div id="localAlbums" hidden>
+      <p id="localAlbumStatus" class="album-meta" role="status"></p>
+      <ul id="localAlbumGrid" class="album-grid" aria-label="本地专辑"></ul>
+      <div id="localAlbumDetail" hidden></div>
+    </div>
     <ul class="library-list" id="libraryList" role="list"><li class="dl-empty">正在读取本地音乐…</li></ul>
   </section>
 
@@ -245,6 +299,7 @@ try {
           <select id="playlistPicker" aria-label="切换歌单"></select>
         </label>
         <label class="filter-pill"><input id="favoritesLocalOnly" type="checkbox"><span>仅本地可用</span></label>
+        <button type="button" id="openSavedAlbums" class="neutral-btn" hidden>收藏的专辑</button>
         <button type="button" id="playlistCreate" class="neutral-btn">＋ 新建歌单</button>
         <button type="button" id="playlistRename" class="neutral-btn" hidden>重命名</button>
         <button type="button" id="playlistDelete" class="neutral-btn" hidden>删除歌单</button>
@@ -570,6 +625,19 @@ try {
   </div>
 </footer>
 
+<dialog class="format-dialog plan-dialog" id="organizeAlbumDialog" aria-labelledby="organizeAlbumTitle">
+  <form method="dialog">
+    <h2 id="organizeAlbumTitle">按专辑整理文件</h2>
+    <p id="organizeAlbumSummary" role="status"></p>
+    <ul id="organizeAlbumList"></ul>
+    <p class="album-meta">保留文件名，一同移动歌词、封面和索引。会更新当前设备的收藏、歌单和队列，其他应用及旧备份中的路径可能失效。</p>
+    <div class="format-actions">
+      <button class="neutral-btn" id="cancelOrganize" type="submit" autofocus>取消</button>
+      <button class="format-confirm" id="confirmOrganize" type="button" disabled>确认移动</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog class="format-dialog" id="downloadFormatDialog" aria-labelledby="downloadFormatTitle" aria-describedby="downloadFormatTrack downloadFormatHelp">
   <form method="dialog" id="downloadFormatForm">
     <div class="format-heading"><h2 id="downloadFormatTitle">下载音乐</h2><button type="button" id="downloadFormatClose" aria-label="关闭格式选择">✕</button></div>
@@ -674,6 +742,8 @@ try {
 <script src="/static/favorites.js"></script>
 <script src="/static/search-model.js"></script>
 <script src="/static/media-controls.js"></script>
+<script src="/static/albums.js"></script>
+<script src="/static/local-albums.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
