@@ -6,13 +6,11 @@
 
 # Soundtrack · 声轨
 
-Find music, compare sources and quality, listen, and save it locally.
+Find songs and albums, compare sources and audio quality, listen, and organize local copies.
 
-Built on [musicdl](https://github.com/CharlesPikachu/musicdl), Soundtrack runs in a local browser or as a macOS / Windows desktop app, with an independent queue, synced lyrics, favorites, a local library and batch MP3 / original FLAC downloads.
+Built on [musicdl](https://github.com/CharlesPikachu/musicdl), Soundtrack runs in a local browser or as a macOS / Windows desktop app. It combines multi-source song search, a Migu album catalogue, an independent playback queue, a synced-lyrics stage, named playlists, a local album wall, and batch MP3 / original FLAC downloads in one interface.
 
-![soundtrack](docs/soundtrack.png)
-
-![Album search and details](docs/album-playback.png)
+![Soundtrack main interface](docs/soundtrack.png)
 
 Screenshots show the current source. Check each Release for packaged features.
 
@@ -30,43 +28,48 @@ python app.py
 # Open http://127.0.0.1:5000
 ```
 
-On Windows activate with `.venv\Scripts\Activate.ps1`. Use `PORT=8080 python app.py` to change the port.
+On Windows, activate the environment with `.venv\Scripts\Activate.ps1`. Use `PORT=8080 python app.py` to change the port.
 
-Choose “专辑” (Albums) to search the Migu catalogue by album or artist. Start at any track, play a release in disc order, bookmark it or add its tracks to a playlist. Playback checks for a local copy of the same recording first and looks up online tracks individually. [Search](docs/album-search.png) · [Album details](docs/album-playback.png) · [Guide](docs/usage.en.md#album-search)
+## Album browsing and local library
 
-Choose “保存离线目录” (Save offline catalogue) on a release, then open Local Music → Albums to browse artwork, disc order and matched tracks. Play local files only or preview paths and conflicts before organizing them. [Local album grid](docs/local-albums.png) · [File organization](docs/usage.en.md#local-albums)
+![Album search and details](docs/album-playback.png)
+
+- **Album search & details**: Switch the top bar to “专辑” (Albums) to search the Migu catalogue by album or artist, with a cover grid, pagination, release-date sorting, standard and digital release details, and multi-disc tracklists. Reliably linked album names in song results jump straight to album details while preserving selections and the active queue. [Search grid](docs/album-search.png) · [Guide](docs/usage.en.md#album-search)
+- **Album playback, bookmarks & playlists**: Start from any track or play an entire release in disc order. Playback prefers a matching local copy of the same recording first, resolves online tracks individually, and skips unavailable tracks during full-album playback. Bookmark releases independently (included in JSON backups), add tracks to existing playlists, or create a playlist named after the album.
+- **Offline catalogues & local album wall**: Choose “保存离线目录” (Save offline catalogue) on a release, then open Local Music → Albums to browse artwork, disc order, and match progress offline (shown only when the catalogue count matches and recording IDs are complete) and play local files only. Before organizing files into `Albums/<Artist>/<Album>/`, preview target paths, conflicts, and affected items; confirming updates local favorites, playlists, and the queue. [Local album grid](docs/local-albums.png) · [File organization](docs/usage.en.md#local-albums)
 
 ## Five steps
 
-1. Search by song or artist from the unified top bar. Migu is enabled initially; toggle more source pills right below the search bar to compare alternatives.
-2. Combine lossless, hide-downloaded and exclude-clip filter pills. Expand “N 版本 ▾” to compare source, format and known bitrate in a tree view; live and instrumental names stay intact.
-3. Play a track to listen, click the album cover or Lyrics button to open the dual-column artwork, spectrum and synced-lyrics stage, or play filtered results with one default version per song. Further searches leave the active queue intact.
-4. Download the currently playing track directly from the player bar, download a single row, or check tracks to reveal the floating batch bar. MP3 is the default; Preferences offers original FLAC or ask-each-time. Existing files trigger confirmation.
-5. Filter Local music and Favorites from the same top search bar. Preferences includes system/light/dark appearance, caching, position memory, update checks and shortcut help, while active downloads live in the top-right Tasks drawer.
+1. **Multi-source search**: Enter a song or artist in the unified top bar. Migu is enabled by default; toggle additional source pills below the bar to compare alternatives (more sources may take longer).
+2. **Filter & compare**: Combine lossless, hide-downloaded, and exclude-clip pills. Expand “N 版本 ▾” to compare source, format, and known bitrate in a tree view; live and instrumental titles remain separate.
+3. **Listen & lyrics stage**: Click a track to play, click the album cover or Lyrics button for the dual-column artwork, spectrum, and synced-lyrics stage, or play filtered results using one default version per song. New searches never interrupt the active queue.
+4. **Single & batch downloads**: Download the currently playing track from the player bar, download individual rows, or select tracks to reveal the floating batch bar. MP3 is the default; Preferences also supports original FLAC or ask-each-time. Existing copies prompt before overwriting.
+5. **Local library, favorites & preferences**: Filter Local Music and Favorites from the top search bar. Appearance (system/light/dark), playback cache, resume position, update checks, and shortcuts live in Preferences; active downloads and conversions live in the top-right Tasks drawer.
 
-Sources include Migu, NetEase, Kuwo, QQ Music, Kugou, 5sing, Jamendo and Spotify. Availability depends on connectivity and provider APIs. Short audio is only marked as a possible clip and may be a complete work. Grouping and default quality choices are not popularity rankings.
+Song search supports Migu, NetEase, Kuwo, QQ Music, Kugou, 5sing, Jamendo, and Spotify; availability depends on connectivity and provider APIs. Short audio is only flagged as a possible clip and may still be a complete work. Grouping and default quality choices do not reflect popularity rankings.
 
 ## Common questions
 
-- **Where are files saved?** Desktop defaults to `~/Downloads/Soundtrack/` and offers folder selection in Downloads. Source runs use `downloads/<source>/`. Completed tasks and Local music offer file actions.
-- **What if search fails?** Retry the failed source or choose another; other results, selections and the active queue remain.
-- **Does caching replace downloads?** Cache is temporary, automatically cleaned and not guaranteed offline. Download permanent copies.
-- **How do I create a playlist?** Choose “新建歌单” in Favorites or select search results and choose “加入歌单”. Select “全部歌单 · 去重” to play across all named playlists with each version included once. [See an example](docs/playlists-desktop.png)
-- **Can I listen to a playlist offline?** In Favorites, select “仅本地可用” to show tracks with matching local files. [See an example](docs/local-playback.png). Playback prefers local copies of the same version. Saving a favorite does not download audio.
-- **Do favorites and queues persist?** They are saved in this browser or desktop profile. Reopening stays paused. When a local copy is unavailable, restored online tracks look up the original version again. Clearing site data removes these records.
-- **How do updates work?** Soundtrack checks for stable releases at startup by default. In Settings → About, turn off startup checks or check manually. When an update is available, open Settings to see the release notes and download a matching installer if available. Installation is manual. [See an example](docs/update-check.png). Versions through v0.11.0 cannot recognize four-part tags, so use [Releases](https://github.com/LiuKay/musicdl-soundtrack/releases) directly for the first upgrade.
+- **Where are files saved?** Desktop defaults to `~/Downloads/Soundtrack/` and lets you pick a folder in Tasks; source runs default to `downloads/<source>/`. Completed tasks and Local Music both provide file actions.
+- **What if a search fails?** Check the source status pills to retry the failed source individually or switch sources. Other results, selections, and the active queue remain intact.
+- **Does caching replace downloads?** No. Cache is temporary, pruned automatically, and not guaranteed offline. Download tracks you want to keep.
+- **How do I create and combine playlists?** Choose “新建歌单” in Favorites, select song results, or use “加入歌单” on an album detail page. Choose “全部歌单 · 去重” to play across playlists with each version included once. [See an example](docs/playlists-desktop.png)
+- **Can I listen to playlists or albums offline?** In Favorites, toggle “仅本地可用” to filter tracks with matching local files ([example](docs/local-playback.png)). Save an offline catalogue on an album page to browse and play local copies in Local Music → Albums. Neither favorites nor offline catalogues download audio automatically.
+- **Which platforms support album search, and what does file organizing require?** Album catalogue search currently uses Migu only; catalogue visibility does not imply playback or batch-download permission. Organizing local files requires same-volume hardlink support so existing files are never overwritten.
+- **Do favorites, queues, and offline catalogues persist?** Yes, in your current browser or desktop profile. Reopening stays paused, and online tracks without a local copy re-resolve their original version. Clearing site data removes these records.
+- **How do updates work?** Soundtrack checks for stable releases at startup by default; disable auto-checks or refresh manually in Preferences → About. When an update is ready, read the release notes and download a matching installer ([example](docs/update-check.png)). Versions through v0.11.0 cannot parse four-part tags, so upgrade once directly from [Releases](https://github.com/LiuKay/musicdl-soundtrack/releases).
 
 ## Development and checks
 
-Soundtrack uses [calendar versioning](docs/releasing.md#日历版本规则) in `YY.MM.DD.N` format. The daily release counter starts at 1. For example, `26.12.31.1` and `26.12.31.2` can ship on the same day, followed by `27.01.01.1` the next day. Run `python version.py` for the current version or `python version.py --next` for a suggested next version.
+Soundtrack uses [calendar versioning](docs/releasing.md#日历版本规则) (`YY.MM.DD.N`), where the final number starts at 1 each day (for example `26.12.31.1`, `26.12.31.2`, then `27.01.01.1` the next day). Run `python version.py` for the current version or `python version.py --next` for the next suggestion.
 
 ```bash
 make test
-make app  # macOS, requires Apple command-line tools
+make app  # macOS build; requires Apple command-line tools
 ```
 
-See the [full usage and development guide](docs/usage.en.md) for Windows builds, audio tools, task recovery, storage rules and packaged validation.
+See the [full usage and development guide](docs/usage.en.md) for Windows builds, bundled audio tools, task recovery, storage rules, and packaged validation.
 
-[Desktop search](docs/product-search-desktop.png) · [Mobile search](docs/product-search-mobile.png) · [Settings](docs/product-settings-desktop.png) · [Release guide](docs/releasing.md) · [Product backlog](TODO.md) · [Changelog](CHANGELOG.md)
+[Desktop search](docs/product-search-desktop.png) · [Mobile search](docs/product-search-mobile.png) · [Album search grid](docs/album-search.png) · [Local album grid](docs/local-albums.png) · [Preferences](docs/product-settings-desktop.png) · [Release guide](docs/releasing.md) · [Product backlog](TODO.md) · [Changelog](CHANGELOG.md)
 
 Respect copyright and provider terms. Built on [CharlesPikachu/musicdl](https://github.com/CharlesPikachu/musicdl); no account or Cookie configuration UI is provided.
