@@ -4,7 +4,7 @@ import re
 from datetime import date
 
 
-VERSION = '26.12.31.1'
+VERSION = '27.01.01.1'
 
 
 def version_parts(value):
