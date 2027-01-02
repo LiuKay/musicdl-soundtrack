@@ -86,6 +86,38 @@ test('missing identity, source failure, no match and cancellation are recoverabl
 const local = { local: true, relative: 'A/song.mp3', restore_key: 'old', source_id: 'A', identity: track.identity,
   token: 'local-1', file_size_bytes: 200, ext: 'mp3', stream_url: '/api/library/file/A/song.mp3', lyric: 'local lyric' };
 
+const recording = { ...track, source_id: 'MiguMusicClient', album: 'Original', identity: 'album:5:600927015009000944:600902000006889458' };
+const match = { ...recording, content_id: '600902000006889458', album: 'Compilation', identity: 'a'.repeat(64), token: 'fresh' };
+
+test('album search accepts only the same recording on the same source, ignoring previews', async () => {
+  const r = resolver();
+  const pending = r.s.resolveRemote(recording, new AbortController().signal);
+  for (const patch of [{ source_id: 'Other' }, { content_id: '12' }, { preview: true }, { token: '' }, { identity: '' }]) {
+    r.emit('result', { ...match, ...patch });
+    assert.equal(r.es.closed, false);
+  }
+  r.emit('result', match);
+  assert.equal((await pending).token, match.token);
+  const preview = r.s.resolveRemote(recording, new AbortController().signal);
+  r.emit('result', { ...match, preview: true }); r.emit('done', {});
+  await assert.rejects(preview, /试听片段/);
+  const timeout = r.s.resolveRemote(recording, new AbortController().signal);
+  r.emit('source_done', { timed_out: true });
+  await assert.rejects(timeout, /超时/);
+});
+
+test('album references match only versioned local recordings and never loosen exact song matching', () => {
+  const file = { ...local, source_id: match.source_id, content_id: match.content_id, identity: match.identity };
+  const lookup = session().localLookup([file]);
+  assert.equal(lookup(recording), file);
+  assert.equal(lookup({ ...recording, identity: 'album:2003:42:' + match.content_id }), file);
+  assert.equal(lookup({ ...match, identity: 'another-quality' }), null);
+  assert.equal(lookup({ ...recording, source_id: 'Other' }), null);
+  for (const patch of [{ source_id: 'Other' }, { restore_key: '' }, { identity: '' }, { content_id: '123' }]) {
+    assert.equal(session().localLookup([{ ...file, ...patch }])(recording), null);
+  }
+});
+
 test('lookup checks local file versions and only associates exact source and recording identities', () => {
   const lookup = session().localLookup([local]);
   assert.equal(lookup(local), local);
@@ -126,18 +158,51 @@ test('restoring retains order, current selection and modes without autoplay or n
 });
 function playerContext(resolveRemote, files = []) {
   const played = [];
-  return appFunctions(['cancelPlaybackRequest', 'play'], {
+  return appFunctions(['cancelPlaybackRequest', 'play', 'nextToken', 'skipUnavailableAlbumTrack'], {
     libraryLoaded: true, libraryLoading: false, playingFile: null, findLocal: session().localLookup(files), played,
     playbackRequest: 0, playbackController: null, currentToken: null, refreshAttempted: false,
     pendingResume: null, rememberPosition: { checked: true }, saveSession() {},
     tracks: new Map(['a', 'b'].map(token => [token, { ...track, token, pendingResolution: true }])),
     activeQueue: ['a', 'b'], queue: ['a', 'b'], shuffleOrder: ['a', 'b'],
-    AbortController, SessionState: { resolveRemote },
+    AbortController, SessionState: { ...session(), resolveRemote }, shuffleEnabled: false, repeatMode: 'off',
     audio: { pause() {}, removeAttribute() {}, load() {}, play() { played.push(this.src); return Promise.resolve(); } },
     audioCtx: { state: 'running' }, ensureAudioGraph() {}, cacheToggle: { checked: false },
     showNowPlaying() {}, showNoLyrics() {}, showLyrics() {}, renderQueue() {}, loadLyrics() {}, syncPlayIcon() {}, $: () => ({}), toast() {}
   });
 }
+
+test('album queue retains original release after resolution, including exact fallback to an older local file', async () => {
+  const file = { ...local, identity: match.identity, source_id: match.source_id };
+  const ctx = playerContext(async () => match, [file]);
+  ctx.tracks.set('a', { ...recording, token: 'a', pendingResolution: true });
+  await ctx.play('a');
+  assert.equal(ctx.playingFile, file);
+  const restored = session().normalize({ version: 1, items: [ctx.tracks.get('a')] }).items[0];
+  assert.equal(restored.identity, recording.identity);
+  assert.equal(restored.album, recording.album);
+  assert.equal(restored.playback_token, undefined);
+  assert.equal(session().localLookup([file])(restored), file);
+  assert.equal(session().localLookup([{ ...file, content_id: '123' }])(restored), null);
+  await ctx.play('a');
+  assert.equal(ctx.playingFile, file);
+  await ctx.play('a', null, true);
+  assert.equal(ctx.played.at(-1), '/api/stream/fresh');
+});
+
+test('automatic album playback skips failed entries once even in repeat-all and manual selection stops', async () => {
+  let calls = 0;
+  const ctx = playerContext(async () => { calls++; throw Error('Unavailable'); });
+  ctx.repeatMode = 'all';
+  for (const token of ['a', 'b']) ctx.tracks.set(token, { ...recording, token, pendingResolution: true });
+  await ctx.play('a', null, false, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 2);
+  assert.equal(ctx.currentToken, 'b');
+  assert.equal(ctx.tracks.get('a').resolveError, 'Unavailable');
+  await ctx.play('a');
+  assert.equal(calls, 3);
+  assert.equal(ctx.currentToken, 'a');
+});
 
 test('offline playback waits for the library and preserves remote queue and favorite identity', async () => {
   const ctx = playerContext(() => assert.fail('unexpected search'));

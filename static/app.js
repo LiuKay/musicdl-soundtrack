@@ -65,7 +65,7 @@ function syncSearchBarForView(view) {
     btn.hidden = true;
   } else {
     input.value = onlineSearchDraft;
-    input.placeholder = '搜索歌曲、艺人或专辑 (⌘K)';
+    input.placeholder = $('#songView')?.hidden && view === 'search' ? '搜索专辑名或歌手' : '搜索歌曲或艺人 (⌘K)';
     btn.hidden = false;
   }
 }
@@ -335,11 +335,92 @@ function restoreSession() {
 /* ------------------------------------------------------------------ */
 /* search (real-time SSE stream) + unified top bar                     */
 /* ------------------------------------------------------------------ */
+function playAlbum(items, first) {
+  const tokens = items.map(item => {
+    if (!tracks.has(item.token)) tracks.set(item.token, { ...item, pendingResolution: true });
+    return item.token;
+  });
+  if (shuffleEnabled) $('#shuffleBtn').click();
+  if (repeatMode === 'one') $('#repeatBtn').click();
+  play(first?.token || tokens[0], tokens, false, first ? 0 : tokens.length - 1);
+  pruneTracks();
+}
+const localAlbums = createLocalAlbums($, {
+  render: renderLibrary,
+  current: () => playingFile?.token || currentToken,
+  play(rows, first) {
+    // Separate positions allow the same local recording to occur on two discs.
+    const tokens = rows.map(({ file }, index) => {
+      const token = `disc-${index}-${file.token}`;
+      tracks.set(token, { ...file, token, pendingResolution: true });
+      return token;
+    });
+    if (shuffleEnabled) $('#shuffleBtn').click();
+    if (repeatMode === 'one') $('#repeatBtn').click();
+    play(tokens[first ? rows.indexOf(first) : 0], tokens);
+    pruneTracks();
+  },
+  organize: (album, rows) => organizeLocalAlbum($, album, rows, {
+    current: () => playingFile?.token || currentToken, moved: relinkQueue, toast, reload: loadLibrary
+  })
+});
+const albumBrowser = createAlbumBrowser($, searchAlbums, {
+  play: playAlbum,
+  save: album => localAlbums.save(album),
+  add: (items, name) => openPlaylistDialog('add', items, name),
+  status(item) {
+    const current = tracks.get(currentToken);
+    const active = current?.identity === item.identity && (!current.token.startsWith('album:') || item.token === currentToken);
+    const queued = active ? current : tracks.get(item.token);
+    return { current: active, error: queued?.resolveError, local: !!findLocal(queued || item) };
+  }
+});
+$('#openSavedAlbums').onclick = () => {
+  setView('search');
+  if ($('#albumView').hidden) switchSearchMode(true);
+  albumBrowser.showSaved();
+};
+let songDraft = '', songScroll = 0, albumScroll = 0;
+function switchSearchMode(albums) {
+  const wrap = $('#mainContent');
+  if (albums) {
+    songDraft = onlineSearchDraft;
+    songScroll = wrap.scrollTop;
+    onlineSearchDraft = albumBrowser.query || songDraft;
+  } else {
+    albumBrowser.leave();
+    albumScroll = wrap.scrollTop;
+    onlineSearchDraft = songDraft;
+  }
+  $('#albumMode').setAttribute('aria-pressed', String(albums));
+  $('#songMode').setAttribute('aria-pressed', String(!albums));
+  $('#songView').hidden = albums;
+  $('#albumView').hidden = !albums;
+  $('#searchBtn').disabled = !albums && !!searchES;
+  syncSearchBarForView('search');
+  wrap.scrollTop = albums ? albumScroll : songScroll;
+}
+function searchAlbums(value) {
+  onlineSearchDraft = $('#searchInput').value = value.trim();
+  albumBrowser.search(onlineSearchDraft);
+}
+$('#albumMode').onclick = () => {
+  if ($('#albumView').hidden) {
+    const changed = onlineSearchDraft.trim() && onlineSearchDraft !== songDraft;
+    switchSearchMode(true);
+    if (changed || (!albumBrowser.query && songDraft.trim())) searchAlbums(songDraft);
+  }
+  if (!onlineSearchDraft) $('#searchInput').focus();
+};
+$('#songMode').onclick = () => {
+  if ($('#songView').hidden) switchSearchMode(false);
+};
 $('#searchForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const view = document.body.dataset.view || 'search';
   if (view === 'library') { $('#librarySearch').value = $('#searchInput').value; renderLibrary(); return; }
   if (view === 'favorites') { $('#favoritesSearch').value = $('#searchInput').value; renderFavorites(); return; }
+  if (view === 'search' && $('#songView').hidden) { searchAlbums($('#searchInput').value); return; }
   onlineSearchDraft = $('#searchInput').value;
   runSearch();
 });
@@ -436,7 +517,7 @@ function filteredFavorites(items) {
   return items.filter(item => terms.every(term => `${item.song_name} ${item.singers} ${item.album}`.toLocaleLowerCase().includes(term)));
 }
 
-function playFavorites(items, index = 0) {
+function playFavorites(items, index = null) {
   if (!items.length) return;
   // Reuse aliases already in the queue; never replace a currently resolving track.
   const tokens = items.map(item => {
@@ -444,11 +525,12 @@ function playFavorites(items, index = 0) {
     if (!tracks.has(token)) tracks.set(token, { ...item, token, pendingResolution: true });
     return token;
   });
-  play(tokens[index], tokens);
+  if (index === null && SessionState.albumContentId(items[0])) play(tokens[0], tokens, false, tokens.length - 1);
+  else play(tokens[index ?? 0], tokens);
 }
 
 let playlistId = '';
-function openPlaylistDialog(action, candidates = []) {
+function openPlaylistDialog(action, candidates = [], suggestedName = '') {
   const dialog = $('#playlistDialog'), target = $('#playlistTarget'), name = $('#playlistName');
   if (dialog.open) return;
   const { lists, error } = PlaylistState.read();
@@ -465,7 +547,7 @@ function openPlaylistDialog(action, candidates = []) {
   $('#playlistError').hidden = true;
   $('#playlistTargetLabel').hidden = !adding;
   target.replaceChildren(...lists.map(list => new Option(list.name, list.id)), new Option('＋ 新建歌单', ''));
-  name.value = action === 'rename' ? current.name : '';
+  name.value = action === 'rename' ? current.name : suggestedName.slice(0, 100);
   target.onchange = () => {
     name.disabled = $('#playlistNameLabel').hidden = deleting || (adding && !!target.value);
     $('#playlistError').hidden = true;
@@ -696,7 +778,8 @@ $('#importPlaylistsInput').onchange = async event => {
     if (res.error) { toast(res.error); return; }
     renderFavorites();
     updateFavoriteCurrent();
-    toast(`导入完成：新增 ${res.favoritesAdded} 首收藏，新建 ${res.playlistsCreated} 个歌单，更新 ${res.playlistsUpdated} 个歌单`);
+    albumBrowser.refreshSaved();
+    toast(`导入完成：新增 ${res.favoritesAdded} 首收藏、${res.albumsAdded} 张专辑，新建 ${res.playlistsCreated} 个歌单，更新 ${res.playlistsUpdated} 个歌单`);
   } catch {
     toast('读取备份文件失败');
   }
@@ -719,6 +802,7 @@ if ($('#playlistCurrent')) $('#playlistCurrent').onclick = addCurrentToPlaylist;
 if ($('#stagePlaylistBtn')) $('#stagePlaylistBtn').onclick = addCurrentToPlaylist;
 if ($('#stageQueueBtn')) $('#stageQueueBtn').onclick = () => { renderQueue(); setPanel('queuePanel'); };
 window.addEventListener('storage', event => {
+  if (event.key === null || event.key === AlbumFavorites.storageKey) albumBrowser.refreshSaved();
   if (event.key === null || event.key === FavoritesState.storageKey || event.key === PlaylistState.storageKey) {
     if (document.body.dataset.view === 'favorites') renderFavorites();
     else syncNavCounts();
@@ -736,6 +820,7 @@ function showSearchMessage(title, message) {
 function runSearch(sourceOverride = null) {
   const q = $('#searchInput').value.trim();
   if (!q) return;
+  if ($('#songView').hidden) switchSearchMode(false);
   if (typeof onlineSearchDraft === 'string') onlineSearchDraft = q;
   rememberSearch(q);
   setView('search');
@@ -1123,6 +1208,25 @@ function addRow(t) {
       <button class="a-dl" type="button" title="下载" aria-label="下载 ${esc(t.song_name)}">${ICON_DL}</button>
       <button class="a-more" type="button" title="更多操作" aria-label="更多操作 ${esc(t.song_name)}">⋯</button>
     </div>`;
+  if (t.album_ref && t.album) {
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'r-album album-link';
+    link.textContent = t.album;
+    link.title = `查看专辑 ${t.album}`;
+    link.setAttribute('aria-label', link.title);
+    link.onclick = event => {
+      const opener = event.currentTarget;
+      switchSearchMode(true);
+      onlineSearchDraft = $('#searchInput').value = t.album;
+      albumBrowser.open(t.album_ref, opener, () => switchSearchMode(false));
+    };
+    li.querySelector('.r-album').replaceWith(link);
+    const inline = link.cloneNode(true);
+    inline.className = 'album-link inline-album';
+    inline.onclick = link.onclick;
+    li.querySelector('.r-title').append(inline);
+  }
   li.querySelector('.a-play').onclick = (e) => { e.stopPropagation(); play(t.token); };
   li.querySelector('.a-dl').onclick = (e) => { e.stopPropagation(); requestDownload(t.token, e.currentTarget); };
   li.querySelector('.a-next').onclick = () => enqueueNext(t.token);
@@ -1181,7 +1285,16 @@ function cancelPlaybackRequest() {
   playbackController = null;
 }
 
-async function play(token, playQueue = null, refresh = false) {
+function skipUnavailableAlbumTrack(t) {
+  if (t.skipRemaining <= 0 || !SessionState.albumContentId(t)) return;
+  const order = shuffleEnabled ? shuffleOrder : activeQueue;
+  const next = nextToken(order, currentToken, 1, repeatMode);
+  if (next && next !== currentToken && SessionState.albumContentId(tracks.get(next))) {
+    play(next, null, false, Math.min(t.skipRemaining - 1, order.length - 2));
+  }
+}
+
+async function play(token, playQueue = null, refresh = false, skipRemaining = 0) {
   const t = tracks.get(token);
   if (!t) return;
   if (currentToken === token && audio.currentTime > 0 && (refresh || rememberPosition.checked)) {
@@ -1189,7 +1302,10 @@ async function play(token, playQueue = null, refresh = false) {
   } else if (currentToken !== token) pendingResume = null;
   cancelPlaybackRequest();
   const requestId = playbackRequest;
-  if (!refresh) refreshAttempted = false;
+  if (!refresh) {
+    refreshAttempted = false;
+    t.skipRemaining = skipRemaining;
+  }
   if (playQueue !== null) activeQueue = [...new Set(playQueue)].filter(id => tracks.has(id));
   else if (!activeQueue.includes(token)) activeQueue = [...queue];
   if (!activeQueue.includes(token)) activeQueue.push(token);
@@ -1230,7 +1346,14 @@ async function play(token, playQueue = null, refresh = false) {
     try {
       const resolved = await SessionState.resolveRemote(t, controller.signal);
       if (requestId !== playbackRequest) return;
-      Object.assign(t, resolved, { token, playback_token: resolved.token, pendingResolution: false });
+      // Keep the release and its recording identity even if the song search
+      // presents this recording under another compilation.
+      const release = SessionState.albumContentId(t) ? {
+        identity: t.identity, album: t.album, song_name: t.song_name, singers: t.singers,
+        resolved_identity: resolved.identity
+      } : null;
+      Object.assign(t, resolved, release, { token, playback_token: resolved.token, pendingResolution: false });
+      if (release && !refresh) playingFile = findLocal(t);
     } catch (error) {
       if (requestId !== playbackRequest) return;
       t.resolveError = error.name === 'AbortError' ? '' : error.message;
@@ -1238,12 +1361,15 @@ async function play(token, playQueue = null, refresh = false) {
       $('#npArtist').textContent = t.resolveError || t.singers;
       syncPlayIcon(false);
       renderQueue();
+      if (t.resolveError && t.skipRemaining) skipUnavailableAlbumTrack(t);
       return;
     } finally {
       if (requestId === playbackRequest) playbackController = null;
     }
   }
-  showNowPlaying(token, playingFile || t);
+  const displayFile = playingFile && SessionState.albumContentId(t)
+    ? { ...playingFile, album: t.album, song_name: t.song_name, singers: t.singers } : playingFile;
+  showNowPlaying(token, displayFile || t);
   const cacheQuery = cacheToggle.checked
     ? `?cache=1&cache_max_mb=${cacheLimit.value}`
     : '';
@@ -1390,7 +1516,7 @@ function step(dir, automatic = false) {
   if (!currentToken) return;
   const order = shuffleEnabled ? shuffleOrder : activeQueue;
   const next = nextToken(order, currentToken, dir, repeatMode, automatic);
-  if (next) play(next);
+  if (next) play(next, null, false, automatic && repeatMode !== 'one' ? order.length - 1 : 0);
 }
 
 function enqueueNext(token) {
@@ -1412,6 +1538,8 @@ function removeFromQueue(token) {
 }
 
 function renderQueue() {
+  albumBrowser.syncRows();
+  localAlbums.syncPlaying();
   saveSession();
   const list = $('#queueList');
   list.replaceChildren();
@@ -1512,6 +1640,7 @@ audio.addEventListener('error', () => {
     t.pendingResolution = true;
     t.resolveError = t.local ? '文件无法播放，请从本地音乐重新选择' : '重新连接后仍无法播放，请重试或重新查找';
     syncPlayIcon(false); toast(t.resolveError); renderQueue();
+    if (t.skipRemaining) skipUnavailableAlbumTrack(t);
   }
 });
 
@@ -1847,6 +1976,26 @@ const toggleDownloadsDrawer = () => {
 fab.onclick = toggleDownloadsDrawer;
 if ($('#mobileDownloadsButton')) $('#mobileDownloadsButton').onclick = toggleDownloadsDrawer;
 
+async function relinkQueue(changes) {
+  const aliases = new Map();
+  for (const [i, token] of activeQueue.entries()) {
+    const replacement = changes.get(FavoritesState.key(tracks.get(token)));
+    if (!replacement) continue;
+    const alias = `moved-${libraryRequestId}-${i}`;
+    tracks.set(alias, { ...replacement, token: alias, pendingResolution: true });
+    aliases.set(token, alias);
+  }
+  const update = token => aliases.get(token) || token;
+  activeQueue = activeQueue.map(update);
+  shuffleOrder = shuffleOrder.map(update);
+  currentToken = update(currentToken);
+  if (pendingResume) pendingResume.token = update(pendingResume.token);
+  saveSession();
+  await loadLibrary();
+  await restoreDownloads();
+  updateFavoriteCurrent();
+}
+
 function loadLibrary() {
   libraryReady = readLibrary();
   return libraryReady;
@@ -1933,9 +2082,10 @@ function visibleLibraryTracks() {
 
 function renderLibrary() {
   const list = $('#libraryList');
-  const visible = visibleLibraryTracks();
+  const query = $('#librarySearch').value;
+  const visible = localAlbums.active ? [] : visibleLibraryTracks();
   const playQueue = visible.map(t => t.token);
-  const filtered = Boolean($('#librarySearch').value.trim() || $('#libraryFormat').value);
+  const filtered = Boolean(query.trim() || $('#libraryFormat').value);
   $('#libraryCount').textContent = libraryLoading ? '正在读取…'
     : `${visible.length} / ${libraryQueue.length} 首${filtered ? ' · 已筛选' : ''}`;
   $('#clearLibraryFilters').hidden = !filtered;
@@ -1945,6 +2095,10 @@ function renderLibrary() {
   list.replaceChildren();
   if (typeof syncNavCounts === 'function') syncNavCounts();
   if (typeof updateDownloadCurrent === 'function') updateDownloadCurrent();
+  if (localAlbums.active) {
+    localAlbums.render(libraryQueue.map(token => tracks.get(token)).filter(Boolean), query);
+    return;
+  }
   if (!visible.length) {
     const message = libraryLoading && !libraryLoaded ? '正在读取本地音乐…'
       : !libraryLoaded && libraryErrorMessage ? '暂时无法显示本地音乐'
@@ -2779,7 +2933,7 @@ function handleShortcuts(e) {
   if (e.key === '?') { e.preventDefault(); openShortcutHelp(); return; }
   const panelOpen = typeof document !== 'undefined'
     && Boolean(document.querySelector?.('.lyrics-panel.open, .inspector-drawer.open, .dl-drawer.open, .queue-panel.open, .cache-panel.open'));
-  if (!panelOpen && (currentView === 'search' || !currentView)) {
+  if (!panelOpen && (currentView === 'search' || !currentView) && !$('#songView')?.hidden) {
     if (['ArrowUp', 'ArrowDown'].includes(e.key) && visibleSearchTokens.length) {
       e.preventDefault();
       const index = visibleSearchTokens.indexOf(focusedResultToken);

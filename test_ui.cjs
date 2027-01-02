@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(process.env.UI_SOURCE || 'static/app.js', 'utf8');
 
 const SessionState = vm.runInNewContext(fs.readFileSync('static/session.js', 'utf8') + '\nSessionState');
-const libraryContext = () => ({ SessionState, document: { body: { dataset: {} } }, playingFile: null });
+const libraryContext = () => ({ SessionState, localAlbums: { active: false }, document: { body: { dataset: {} } }, playingFile: null });
 
 function element() {
   const attributes = new Map();

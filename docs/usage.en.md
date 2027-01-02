@@ -1,5 +1,30 @@
 # Usage and development guide
 
+## Album search
+
+In Explore, choose “专辑” (Albums) and enter an album title or artist. The album catalogue uses Migu independently of your song source selection. Choose “加载更多专辑” to load another page. Date sorting applies to the albums already loaded. [See the search view](album-search.png)
+
+Open a cover to see release details, liner notes when available and the track list. Complete disc and track numbers determine the order. Otherwise, the list keeps the provider’s order. A warning appears if the returned count differs from the catalogue total. The back button restores the previous cover and scroll position.
+
+Underlined album names in song results open the release. On narrow screens the link appears below the song title. Migu must report a single matching album. For digital releases, the track list must also contain the original recording. Browsing preserves playback and song selections. [See album details](album-playback.png)
+
+- **Play album** (“播放专辑”) replaces the queue, turns off shuffle and repeat-one, and follows disc order. Click a title to start there. Tracks without recording IDs remain visible outside the queue. If a recording cannot be matched, only a labeled preview is available, or playback fails, the app shows the reason. Album playback moves on automatically. A failed manual selection stays selected for retry.
+- **Local playback** checks the Migu recording ID and file version, including copies from other releases. The catalogue specifies no audio quality, so the newest copy is the default. Older files without a recording ID need an online match against the exact version first. A matching title alone never qualifies. Song search and existing song favorites retain exact version matching.
+- **Bookmark album** (“收藏专辑”) saves release metadata. Open “收藏的专辑” from Favorites or the album list. Reopening details requires a connection. Removing a bookmark leaves files and playlists intact. JSON v1 backups now include album bookmarks and older backups remain importable.
+- **Add to playlist** (“加入歌单”) adds entries with recording IDs in disc order. Choose an existing playlist or “＋ 新建歌单” to start a new one with the album title filled in. Playlists keep one copy of repeated recordings within a release. Bookmarking and adding tracks to playlists do not download audio. A catalogue listing grants no playback or download rights. Use only content you are authorized to access.
+
+## Local albums
+
+1. Choose “保存离线目录” on an online release. The app stores track titles, disc and track positions and available artwork in IndexedDB for this browser or desktop profile. Saving again updates the catalogue. This action downloads no audio. Offline catalogues are separate from bookmarks and excluded from JSON backups. Clearing site data removes them.
+2. Open Local Music → Albums and filter by album, artist or song. [See the album grid](local-albums.png). Saved catalogues match Migu recording IDs against the current library. Progress counts matched positions, including repeated recordings on different discs, only when all IDs are present and the catalogue total agrees. Older files without a recording ID may remain unmatched. Other files are grouped by source, album, album artist (or track artist) and year. Files without an album tag remain in Songs.
+3. Open a release and choose “播放本地曲目” or select a title. Only available local files enter the queue. Playback makes no online lookup. Removing the offline catalogue leaves music files, favorites and playlists intact.
+
+### Organize local album files
+
+Choose “整理文件” to preview paths, companion file counts, conflicts and affected favorites and playlists. Files keep their names under `Albums/Artist/Album/` in the current music folder. Only matched files are included, up to 500 per operation. Each file moves once even if it appears in several positions. Confirmation updates local favorites, playlists and the queue in the current profile. Other apps, browser profiles and older backups may still refer to the original paths.
+
+The source and destination must share a volume with hard-link support. Finish downloads and conversions first. Switch away from the affected album or clear the active queue. Name conflicts, shared lyrics, unsafe paths or changed files block the entire move. If a move fails, the app tries to restore the original paths. If recovery is incomplete, refresh the library and check both folders.
+
 ## New search and everyday controls
 
 - Right-click a result for play, play-next, download, favorite, copy title/artist or searching a chosen alternative source. Keyboard users can use the system menu key / Shift+F10 on the selected row. Menus support arrows, Home/End and Escape.
@@ -129,8 +154,8 @@ For an online entry, playback prefers a local file with the same provider and ve
 ## UI verification
 
 ```bash
-node --test test_ui.cjs test_session.cjs test_favorites.cjs test_product.cjs
-python -m unittest -v test_app.py test_audio_formats.py test_download_workflow.py test_task_recovery.py test_product.py
+node --test test_ui.cjs test_session.cjs test_favorites.cjs test_product.cjs test_albums.cjs
+python -m unittest -v test_app.py test_audio_formats.py test_download_workflow.py test_task_recovery.py test_product.py test_albums.py
 ```
 
 Frontend regression tests need no extra Node.js packages and cover queue isolation, repeat/shuffle, batch preflight, duplicate confirmation, retries, task restoration, library filtering/sorting and failed folder changes, stale responses, drawers, and keyboard controls. Backend tests cover display cleanup, identity across searches, concurrent deduplication, path validation, file preservation, and real local exports using isolated directories and generated audio. Live music providers still require manual online verification.
@@ -145,10 +170,14 @@ After packaging, run `.venv/bin/python scripts/smoke-packaged-audio.py dist/Soun
 
 ```
 app.py             Flask backend: streaming search (SSE) / audio proxy (Range) / cover proxy / download progress (SSE)
+album_files.py     Local album move previews / conflict checking and relocation
+albums.py          Migu album catalogue / digital release links / disc and track order
 static/index.html  UI markup
 static/style.css   Visual styling (adaptive light/dark music workspace)
 static/app.js      Frontend logic: streaming search / queue / Web Audio / lyrics stage / batch downloads
-static/session.js  History and queue validation / persistence / exact-identity resolution
+static/local-albums.js  Offline catalogues / local album grid / file organization previews
+static/albums.js   Album search and details / playback and playlist actions / bookmarked releases
+static/session.js  History and queue validation / persistence / local matching and track resolution
 static/favorites.js Favorites and playlists / metadata validation / deduplication, reorder & backup / local persistence
 docs/             Pages showcase and screenshots; no hosted search or download service
 ```

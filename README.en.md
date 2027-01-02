@@ -30,6 +30,10 @@ python app.py
 
 On Windows activate with `.venv\Scripts\Activate.ps1`. Use `PORT=8080 python app.py` to change the port.
 
+Choose “保存离线目录” (Save offline catalogue) on a release, then open Local Music → Albums to browse artwork, disc order and matched tracks. Play local files only or preview paths and conflicts before organizing them. [Local album grid](docs/local-albums.png) · [File organization](docs/usage.en.md#local-albums)
+
+Choose “专辑” (Albums) to search the Migu catalogue by album or artist. Start at any track, play a release in disc order, bookmark it or add its tracks to a playlist. Playback checks for a local copy of the same recording first and looks up online tracks individually. [Search](docs/album-search.png) · [Album details](docs/album-playback.png) · [Guide](docs/usage.en.md#album-search)
+
 ## Five steps
 
 1. Search by song or artist from the unified top bar. Migu is enabled initially; toggle more source pills right below the search bar to compare alternatives.

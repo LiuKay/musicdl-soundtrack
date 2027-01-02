@@ -37,6 +37,8 @@ from musicdl import musicdl
 from musicdl.modules import SongInfoUtils
 from mutagen import File as MutagenFile
 from send2trash import send2trash
+import albums
+import album_files
 import audio_formats
 from download_history import DownloadHistory
 import releases
@@ -351,6 +353,13 @@ def _source_label(value):
     return text or '本地音频'
 
 
+def _content_id(entry):
+    if entry.get('source') != 'MiguMusicClient':
+        return ''
+    value = getattr(entry['song_info'], 'identifier', None)
+    return str(value) if albums.valid_id(value) else ''
+
+
 def _track_payload(song_info, token):
     '''Serialize a SongInfo into the minimal JSON the frontend needs.'''
     def s(v):
@@ -366,6 +375,8 @@ def _track_payload(song_info, token):
         'song_name': s(song_info.song_name) or '未知曲目',
         'singers': s(song_info.singers) or '未知艺人',
         'album': s(song_info.album),
+        'content_id': _content_id(entry),
+        'album_ref': albums.song_album(song_info) if entry['source'] == 'MiguMusicClient' else None,
         'ext': ext,
         'file_size': s(song_info.file_size),
         'duration': s(song_info.duration),
@@ -619,7 +630,9 @@ def _read_embedded_metadata(path):
     if not audio:
         return {}
     result = {}
-    for src_key, dst_key in (('title', 'song_name'), ('artist', 'singers'), ('album', 'album')):
+    for src_key, dst_key in (('title', 'song_name'), ('artist', 'singers'), ('album', 'album'),
+                             ('albumartist', 'album_artist'), ('discnumber', 'disc'), ('tracknumber', 'number'),
+                             ('date', 'date')):
         values = audio.get(src_key)
         if values:
             text = ', '.join(str(v).strip() for v in values if str(v).strip())
@@ -675,6 +688,7 @@ def _local_entry(relative):
     song = SimpleNamespace(
         song_name=metadata.get('song_name') or embedded.get('song_name') or (name if separator else Path(path).stem),
         singers=metadata.get('singers') or embedded.get('singers') or (singers if separator else ''),
+        identifier=metadata.get('content_id', ''),
         album=metadata.get('album') or embedded.get('album', ''),
         duration=metadata.get('duration') or embedded.get('duration', ''),
         ext=Path(path).suffix.lstrip('.').lower(), file_size_bytes=stat.st_size,
@@ -807,6 +821,7 @@ def _save_download_metadata(path, entry):
         'format': Path(path).suffix.lower().lstrip('.'),
         'identity': _download_identity(entry),
         'source': entry.get('source', 'Local'),
+        'content_id': '' if _quality_payload(song)['preview'] else _content_id(entry),
     }
     for suffix in ('', *COVER_MIME_SUFFIXES.values()):
         try:
@@ -1389,6 +1404,11 @@ def _restore_key(root, relative, stat):
     return hashlib.sha256(json.dumps([root, relative, stat.st_size, stat.st_mtime_ns]).encode()).hexdigest()
 
 
+def _tag_number(value):
+    number = str(value or '').split('/', 1)[0].strip()
+    return int(number) if re.fullmatch(r'[0-9]{1,5}', number) and int(number) else None
+
+
 def _library_tracks(include_lyrics=True):
     root = os.path.abspath(DOWNLOAD_DIR)
     tracks = []
@@ -1421,6 +1441,10 @@ def _library_tracks(include_lyrics=True):
                 'song_name': _display_text(metadata.get('song_name') or embedded.get('song_name'), song_name),
                 'singers': _display_text(metadata.get('singers') or embedded.get('singers'), singers),
                 'album': _display_text(metadata.get('album') or embedded.get('album')),
+                'album_artist': _display_text(embedded.get('album_artist')),
+                'album_year': str(embedded.get('date', ''))[:4],
+                'disc': _tag_number(embedded.get('disc')),
+                'number': _tag_number(embedded.get('number')),
                 'duration': _display_text(metadata.get('duration') or embedded.get('duration')),
                 'lyric': (_read_download_lyric(path) or metadata.get('lyric', '')) if include_lyrics else '',
                 'source': source,
@@ -1433,6 +1457,7 @@ def _library_tracks(include_lyrics=True):
                 'source_id': metadata.get('source', ''),
                 'has_cover': bool(_existing_download_cover(path, metadata)),
                 'local': True,
+                'content_id': metadata.get('content_id', '') if 'file_version' in metadata else '',
                 'identity': metadata.get('identity', ''),
             })
     return sorted(tracks, key=lambda track: track['modified'], reverse=True)
@@ -1491,6 +1516,41 @@ def api_version():
     if request.args.get('check') == '1':
         return jsonify(releases.check_update(refresh=request.args.get('refresh') == '1'))
     return jsonify({'current': VERSION, 'releases_url': releases.RELEASES_URL})
+
+
+def _album_response(fetch, *args):
+    try:
+        result = fetch(*args)
+    except requests.Timeout:
+        return jsonify(error='咪咕专辑目录响应超时，请重试。'), 504
+    except (requests.RequestException, ValueError, RecursionError):
+        return jsonify(error='暂时无法读取咪咕专辑目录，请稍后重试。'), 502
+    if result is None:
+        return jsonify(error='这张专辑已不可用。'), 404
+    return jsonify(result)
+
+
+@app.route('/api/albums/search')
+def api_album_search():
+    keyword = request.args.get('q', '').strip()
+    page = request.args.get('page', '1')
+    if not 1 <= len(keyword) <= 120 or not re.fullmatch(r'[1-9][0-9]{0,3}', page):
+        return jsonify(error='请检查专辑关键词或页码。'), 400
+    return _album_response(albums.search, keyword, int(page))
+
+
+@app.route('/api/albums/migu/<kind>/<album_id>')
+def api_album_detail(kind, album_id):
+    if kind not in albums.KINDS or not albums.valid_id(album_id):
+        return jsonify(error='无效的专辑标识。'), 400
+    return _album_response(albums.detail, kind, album_id)
+
+
+@app.route('/api/albums/migu/cover/<path:path>')
+def api_album_cover(path):
+    if len(path) > 512 or not albums.IMAGE_PATH.fullmatch(path):
+        return '', 404
+    return _cover_response(albums.IMAGE_ORIGIN + '/' + path, allow_redirects=False)
 
 
 @app.route('/api/search')
@@ -1631,11 +1691,13 @@ def api_cover(token):
     url = getattr(entry['song_info'], 'cover_url', None)
     if not isinstance(url, str) or not url.startswith('http'):
         return '', 404
+    return _cover_response(url, headers={'User-Agent': entry['headers'].get('User-Agent', 'Mozilla/5.0')},
+                           verify=False)
+
+
+def _cover_response(url, **options):
     try:
-        with requests.get(
-                url,
-                headers={'User-Agent': entry['headers'].get('User-Agent', 'Mozilla/5.0')},
-                stream=True, timeout=(10, 20), verify=False) as up:
+        with requests.get(url, stream=True, timeout=(10, 20), **options) as up:
             if up.status_code != 200:
                 return '', 404 if up.status_code == 404 else 502
             cover_mime = up.headers.get('Content-Type', '').split(';', 1)[0].strip().lower()
@@ -1900,6 +1962,47 @@ def api_library():
         'directory': directory,
         'tracks': tracks,
     })
+
+
+@app.route('/api/library/organize', methods=['POST'])
+def api_organize_album():
+    if not request.is_json or (request.content_length or 0) > 1024 * 1024:
+        return jsonify(error='整理请求无效或过大'), 400
+    data = request.get_json(silent=True)
+    if (not isinstance(data, dict) or not isinstance(data.get('items'), list)
+            or not 1 <= len(data['items']) <= 500 or not isinstance(data.get('album'), str)
+            or not data['album'].strip() or not isinstance(data.get('artist'), str)):
+        return jsonify(error='请提供专辑名和 1 至 500 个本地文件'), 400
+    folder = Path('Albums') / _safe_name(data['artist'] or '未知艺人') / _safe_name(data['album'])
+    suffixes = ['.soundtrack.json', '.soundtrack.cover']
+    suffixes.extend('.soundtrack.cover' + suffix for suffix in set(COVER_MIME_SUFFIXES.values()))
+    try:
+        with DOWNLOAD_REQUEST_LOCK, DL_LOCK:
+            root = Path(DOWNLOAD_DIR).resolve()
+            if any(rec.get('status') not in DOWNLOAD_TERMINAL for rec in DOWNLOADS.values()):
+                raise album_files.Conflict('请等下载或转换任务结束后再整理')
+            preview, moves = album_files.preview(root, data['items'], folder, RESULT_EXT_TO_MIME,
+                                                 sorted(suffixes), _restore_key)
+            if 'revision' not in data:
+                return jsonify(preview)
+            if (data['revision'] != preview['revision'] or not moves or root != Path(DOWNLOAD_DIR).resolve()
+                    or any(row['error'] for row in preview['rows'])):
+                raise album_files.Conflict('文件或目标目录已变化，请刷新后重新预览')
+            album_files.apply(root, moves)
+            for row in preview['rows']:
+                dest = root / row['destination']
+                row['new_key'] = _restore_key(str(root), row['destination'], dest.stat())
+                for rec in DOWNLOADS.values():
+                    if rec.get('status') == 'done' and rec.get('path') == str(root / row['relative']):
+                        rec.update(path=str(dest), relative=row['destination'])
+            _persist_downloads_locked()
+            return jsonify(preview)
+    except ValueError:
+        return jsonify(error='本地文件路径无效或重复'), 400
+    except album_files.Conflict as exc:
+        return jsonify(error=str(exc)), 409
+    except (RuntimeError, OSError):
+        return jsonify(error='无法核对文件，请刷新本地音乐后重试'), 409
 
 
 @app.route('/api/library/delete/<path:relative>', methods=['DELETE'])
